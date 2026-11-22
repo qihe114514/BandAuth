@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     brand,
-    screen::{Screen, ScreenActions},
+    screen::{Screen, ScreenActions, DELETE_ICON, INFO_ICON},
 };
 
 const TICK_MS: u32 = 250;
@@ -29,7 +29,16 @@ pub fn start(root: Obj) -> bool {
     if root.is_null() || PREVIEW.with(|preview| preview.borrow().is_some()) {
         return false;
     }
-    if !brand::for_each_devbox_logo(register_logo) {
+    if !brand::for_each_devbox_logo(register_bitmap)
+        || !register_bitmap(
+            &INFO_ICON[..INFO_ICON.len() - 1],
+            include_bytes!("../assets/info.bin"),
+        )
+        || !register_bitmap(
+            &DELETE_ICON[..DELETE_ICON.len() - 1],
+            include_bytes!("../assets/trash-2.bin"),
+        )
+    {
         return false;
     }
     let Some(vault) = demo_vault() else {
@@ -63,7 +72,7 @@ pub fn start(root: Obj) -> bool {
     true
 }
 
-fn register_logo(name: &'static [u8], bitmap: &'static [u8]) -> bool {
+fn register_bitmap(name: &'static [u8], bitmap: &'static [u8]) -> bool {
     let data = unsafe { malloc(bitmap.len()).cast::<u8>() };
     if data.is_null() {
         return false;
@@ -92,6 +101,9 @@ extern "C" fn on_select(event: Obj) {
         if let Some(preview) = preview.borrow_mut().as_mut() {
             if let Some(entry) = preview.vault.get(index) {
                 preview.screen.open_entry(index, entry);
+                preview
+                    .screen
+                    .update(&preview.vault, preview.revision, unix_ms(), false);
             }
         }
     });
@@ -144,7 +156,7 @@ extern "C" fn on_delete_drag(event: Obj) {
 extern "C" fn on_back(_event: Obj) {
     PREVIEW.with(|preview| {
         if let Some(preview) = preview.borrow_mut().as_mut() {
-            preview.screen.show_list();
+            preview.screen.back();
         }
     });
 }
@@ -174,11 +186,18 @@ fn demo_vault() -> Option<Vault> {
             6,
         ),
         (
-            "Microsoft",
+            "雨云",
             "demo@outlook.com",
             b"12345678901234567890123456789012".as_slice(),
             Algorithm::Sha256,
             6,
+        ),
+        (
+            "Google",
+            "demo@gmail.com",
+            b"12345678901234567890123456789012".as_slice(),
+            Algorithm::Sha256,
+            8,
         ),
         (
             "Steam",

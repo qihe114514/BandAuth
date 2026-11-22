@@ -685,13 +685,16 @@ mod tests {
         let mut count = 0;
         for brand in BRANDS.iter().map(|entry| entry.brand) {
             if let (Some(path), Some(bitmap)) = (brand.logo_path, brand.logo_bytes) {
-                assert!(path.starts_with(b"assets/brands/") && path.ends_with(b".bin\0"));
+                assert!(!path.contains(&b'/') && path.ends_with(b".bin\0"));
                 assert_eq!(
                     &bitmap[..12],
-                    &[0x19, 0x10, 0, 0, 24, 0, 24, 0, 96, 0, 0, 0]
+                    &[0x19, 0x10, 0, 0, 52, 0, 52, 0, 208, 0, 0, 0]
                 );
-                assert_eq!(bitmap.len(), 12 + 24 * 24 * 4);
+                assert_eq!(bitmap.len(), 12 + 52 * 52 * 4);
                 assert!(bitmap[12..].chunks_exact(4).any(|pixel| pixel[3] == 255));
+                assert!(bitmap[12..]
+                    .chunks_exact(4)
+                    .all(|pixel| pixel[..3] == [255; 3]));
                 count += 1;
             }
         }

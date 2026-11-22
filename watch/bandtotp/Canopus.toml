@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "bandtotp"
-version = "0.1.0"
-version_code = 1
+version = "0.1.1"
+version_code = 2
 kind = "target"
 language = "rust"
 lifecycle = "resident-after-activation"
@@ -17,6 +17,10 @@ include = ["xiaomi-band-10-pro-3.101.043", "xiaomi-band-11-4.100.155"]
 
 [resources]
 files = [
+    "assets/Lucide-ISC.md",
+    "assets/brands/ATTRIBUTION.md",
+    "assets/info.bin",
+    "assets/trash-2.bin",
     "assets/brands/alipay.bin",
     "assets/brands/amazon.bin",
     "assets/brands/apple.bin",

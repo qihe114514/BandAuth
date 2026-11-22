@@ -7,6 +7,7 @@ mod band;
 mod storage;
 
 #[cfg(any(
+    test,
     all(feature = "device", not(target_arch = "wasm32")),
     all(feature = "devbox", target_os = "emscripten")
 ))]

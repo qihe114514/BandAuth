@@ -158,8 +158,12 @@ extern "C" fn activate(ctx: *const ContextV1) -> i32 {
     .unwrap_or(-16)
 }
 
-extern "C" fn deactivate(ctx: *const ContextV1) -> i32 {
+#[no_mangle]
+pub extern "C" fn canopus_mod_stop(ctx: *const ContextV1) -> i32 {
     let timer = with_state(|state| {
+        if state.screen.is_some() {
+            Screen::stop_animations();
+        }
         state.context = null();
         state.visible = false;
         state.page = null_mut();
@@ -197,9 +201,7 @@ unsafe extern "C" fn receive(
         });
         if state.receiver.revision() != revision {
             state.storage_error = false;
-            if let Some(screen) = &mut state.screen {
-                let _ = screen.show_list();
-            }
+            state.render(time);
         }
         reply
     })
@@ -278,6 +280,7 @@ extern "C" fn resume(page: *mut firmware_page_descriptor) -> i32 {
 extern "C" fn pause(page: *mut firmware_page_descriptor) -> i32 {
     with_state(|state| {
         if state.page == page && state.visible {
+            Screen::settle_animations();
             state.visible = false;
             if let Some(time) = time(state.context) {
                 let _ = unsafe { (time.timer_stop)(state.context, state.timer) };
@@ -291,6 +294,7 @@ extern "C" fn destroy(page: *mut firmware_page_descriptor) -> i32 {
     pause(page);
     with_state(|state| {
         if state.page == page {
+            Screen::stop_animations();
             state.screen = None;
             state.page = null_mut();
         }
@@ -303,9 +307,12 @@ extern "C" fn signal(_page: *mut firmware_page_descriptor, _event: u32, _payload
 }
 
 extern "C" fn close(_event: Obj) {
-    let page = with_state(|state| match &mut state.screen {
-        Some(screen) if screen.show_list() => null_mut(),
-        _ => state.page,
+    let page = with_state(|state| {
+        if state.screen.as_mut().is_some_and(Screen::back) {
+            null_mut()
+        } else {
+            state.page
+        }
     });
     if let Some(page) = page.filter(|page| !page.is_null()) {
         unsafe { activity_finish(page) };
@@ -336,7 +343,7 @@ extern "C" fn open_about(_event: Obj) {
 
 extern "C" fn request_delete(_event: Obj) {
     let _ = with_state(|state| {
-        if let Some(screen) = &state.screen {
+        if let Some(screen) = &mut state.screen {
             screen.request_delete();
         }
     });
@@ -446,8 +453,8 @@ pub static canopus_module_descriptor: ModuleDescriptorV1 = ModuleDescriptorV1 {
     target_id: pack(TARGET_ID),
     prepare: Some(prepare),
     activate: Some(activate),
-    deactivate: Some(deactivate),
-    stop: Some(deactivate),
+    deactivate: Some(canopus_mod_stop),
+    stop: Some(canopus_mod_stop),
     query: None,
     publish_native_app: None,
     publish_native_app_stage: Some(publish),

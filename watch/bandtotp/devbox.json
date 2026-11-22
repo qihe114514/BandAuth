@@ -7,5 +7,5 @@
     "xiaomi-band-11-4.100.155"
   ],
   "source": "src/screen.rs",
-  "watch": ["assets/brands"]
+  "watch": ["assets"]
 }

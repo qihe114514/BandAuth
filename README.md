@@ -8,7 +8,7 @@
 - 通过 AstroBox 插件管理最多 32 条密钥，支持常见 otpauth URI、Google Authenticator 迁移数据、Aegis JSON 和 2FAS JSON 格式。
 - 在用户确认后，以 CanopusConnect 将 AstroBox 本地密钥库替换同步到选定手环，并传送当前 UTC 时间；设备回传事务确认。
 - 密钥仅本地保存，为明文且无口令或加密保护。导入、导出文件同样是明文；请自行保管设备与备份文件。
-- Logo 目录作为离线资源内置；无法识别的发行方使用名称标识。
+- 首页卡片直接显示实时验证码和白色品牌 Logo；没有匹配 Logo 的发行方使用简写标识。详情页提供倒计时和手环本地删除操作。
 
 ## 项目结构
 
@@ -31,6 +31,6 @@ cargo test --manifest-path companion/Cargo.toml
 cargo build --manifest-path companion/Cargo.toml --target wasm32-wasip2 --release
 ```
 
-手环需在配置好匹配 Canopus SDK 与目标私有依赖的环境中，通过 `canopus build` / `canopus package` 构建。Aeris DevBox 使用 `watch/bandtotp/aeris.config.toml` 的两款目标和共享页面源码；启动器和 Emscripten 工具链需按 [Aeris DevBox 文档](https://abox.run/docs/canopus-dev/devbox)安装。
+手环需在配置好匹配 Canopus SDK 与目标私有依赖的环境中，通过 `canopus package --build` 构建发布包。Aeris DevBox 使用 `watch/bandtotp/devbox.json` 的两款目标和共享页面源码；启动器和 Emscripten 工具链需按 [Aeris DevBox 文档](https://abox.run/docs/canopus-dev/devbox)安装。
 
 **当前设备范围：** Xiaomi Band 10 Pro `3.101.043`、Band 11 `4.100.155`。原生页面注册和密钥同步需要在 DevBox / Mirage / 真机上进一步验证；源码构建本身不能证明设备固件行为。
