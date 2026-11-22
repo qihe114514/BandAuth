@@ -1,0 +1,454 @@
+use aeris_ui::device::{self, assets, lv::Obj};
+use bandtotp_core::{sync::SyncReceiver, MAX_UNIX_MS, MIN_UNIX_MS};
+use canopus_abi::{
+    services_has, AppEntryV1, CanopusContext, CanopusTimeObj, ContextV1, ModuleDescriptorV1,
+    ABI_MAJOR, ABI_MINOR, CONNECT_BINARY, CONNECT_DATA_MAX, FLAG_APP_UNREGISTER_REBOOT_REQUIRED,
+    FLAG_HAS_NATIVE_APP, FLAG_NATIVE_APP_STANDALONE, FLAG_REGISTERS_LAUNCHER_ENTRY,
+    FLAG_REQUIRES_UI_DISPATCHER, SVC_CONNECT, SVC_FS, SVC_TIME,
+};
+use canopus_runtime::{connect, launcher};
+use canopus_target_private::{activity_finish, firmware_page_descriptor, lvx_event_get_user_data};
+use core::{
+    cell::RefCell,
+    ffi::c_void,
+    mem::size_of,
+    ptr::{addr_of_mut, null, null_mut},
+};
+
+use crate::{
+    screen::{self, Screen, ScreenActions},
+    storage,
+};
+
+const TICK_MS: u32 = 250;
+const APP_NAME: &core::ffi::CStr = c"BandTOTP";
+
+struct Clock {
+    last: Option<u32>,
+    millis: u64,
+}
+
+impl Clock {
+    const fn new() -> Self {
+        Self {
+            last: None,
+            millis: 0,
+        }
+    }
+
+    fn observe(&mut self, ticks: u32) -> u64 {
+        if let Some(last) = self.last.replace(ticks) {
+            self.millis += u64::from(ticks.wrapping_sub(last));
+        }
+        self.millis
+    }
+}
+
+struct State {
+    context: *const ContextV1,
+    page: *mut firmware_page_descriptor,
+    screen: Option<Screen>,
+    timer: i32,
+    visible: bool,
+    registered: bool,
+    storage_error: bool,
+    clock: Clock,
+    receiver: SyncReceiver,
+}
+
+impl State {
+    const fn new() -> Self {
+        Self {
+            context: null(),
+            page: null_mut(),
+            screen: None,
+            timer: -1,
+            visible: false,
+            registered: false,
+            storage_error: false,
+            clock: Clock::new(),
+            receiver: SyncReceiver::new(),
+        }
+    }
+
+    fn render(&mut self, time: &CanopusTimeObj) {
+        if !self.visible || self.context.is_null() {
+            return;
+        }
+        let monotonic = self
+            .clock
+            .observe(unsafe { (time.monotonic_ms)(self.context) });
+        let unix_ms = self.receiver.unix_ms(monotonic).or_else(|| {
+            let realtime = unsafe { (time.realtime_ms)(self.context) };
+            (MIN_UNIX_MS..MAX_UNIX_MS)
+                .contains(&realtime)
+                .then_some(realtime)
+        });
+        if let Some(screen) = &mut self.screen {
+            screen.update(
+                self.receiver.vault(),
+                self.receiver.revision(),
+                unix_ms,
+                self.storage_error,
+            );
+        }
+    }
+}
+
+struct UiOwner(RefCell<State>);
+
+/// The Supervisor dispatches module callbacks, Connect delivery, and timers on
+/// the same UI owner required by the native page callbacks.
+unsafe impl Sync for UiOwner {}
+
+static STATE: UiOwner = UiOwner(RefCell::new(State::new()));
+static mut DESCRIPTOR: firmware_page_descriptor = unsafe { core::mem::zeroed() };
+
+fn with_state<T>(action: impl FnOnce(&mut State) -> T) -> Option<T> {
+    STATE
+        .0
+        .try_borrow_mut()
+        .ok()
+        .map(|mut state| action(&mut state))
+}
+
+fn time(ctx: *const ContextV1) -> Option<&'static CanopusTimeObj> {
+    if !unsafe { services_has(ctx, SVC_TIME, 1) } {
+        return None;
+    }
+    unsafe { (*ctx.cast::<CanopusContext>()).time.as_ref() }
+}
+
+extern "C" fn prepare(ctx: *const ContextV1) -> i32 {
+    if time(ctx).is_none()
+        || !unsafe { services_has(ctx, SVC_CONNECT, 1) && services_has(ctx, SVC_FS, 1) }
+    {
+        return -38;
+    }
+    unsafe { device::set_context(ctx.cast()) };
+    screen::apply_theme();
+    0
+}
+
+extern "C" fn activate(ctx: *const ContextV1) -> i32 {
+    let Some(time) = time(ctx) else { return -38 };
+    let context = ctx.cast::<CanopusContext>();
+    with_state(|state| {
+        if !state.context.is_null() {
+            return -16;
+        }
+        let timer = unsafe { (time.timer_create)(ctx, TICK_MS, 1, tick, null_mut()) };
+        if timer < 0 {
+            return timer;
+        }
+        state.storage_error = !state
+            .receiver
+            .load(|vault| storage::load(context, vault).is_ok());
+        state.context = ctx;
+        state.timer = timer;
+        state.clock = Clock::new();
+        if let Err(error) = connect::listen(context, receive, null_mut()) {
+            state.context = null();
+            state.timer = -1;
+            unsafe { (time.timer_destroy)(ctx, timer) };
+            return error;
+        }
+        0
+    })
+    .unwrap_or(-16)
+}
+
+extern "C" fn deactivate(ctx: *const ContextV1) -> i32 {
+    let timer = with_state(|state| {
+        state.context = null();
+        state.visible = false;
+        state.page = null_mut();
+        state.screen = None;
+        core::mem::replace(&mut state.timer, -1)
+    })
+    .unwrap_or(-1);
+    let _ = connect::unlisten(ctx.cast());
+    if let Some(time) = time(ctx).filter(|_| timer >= 0) {
+        unsafe { (time.timer_destroy)(ctx, timer) };
+    }
+    0
+}
+
+unsafe extern "C" fn receive(
+    ctx: *const ContextV1,
+    kind: u32,
+    data: *const c_void,
+    len: u32,
+    _user: *mut c_void,
+) {
+    if kind != CONNECT_BINARY || data.is_null() || len == 0 || len > CONNECT_DATA_MAX {
+        return;
+    }
+    let Some(time) = time(ctx) else { return };
+    let input = unsafe { core::slice::from_raw_parts(data.cast::<u8>(), len as usize) };
+    let ack = with_state(|state| {
+        if state.context != ctx {
+            return None;
+        }
+        let monotonic = state.clock.observe(unsafe { (time.monotonic_ms)(ctx) });
+        let revision = state.receiver.revision();
+        let reply = state.receiver.receive(input, monotonic, |vault| {
+            storage::save(ctx.cast(), vault).is_ok()
+        });
+        if state.receiver.revision() != revision {
+            state.storage_error = false;
+            if let Some(screen) = &mut state.screen {
+                let _ = screen.show_list();
+            }
+        }
+        reply
+    })
+    .flatten();
+    if let Some(ack) = ack {
+        let _ = connect::send_binary(ctx.cast(), &ack);
+    }
+}
+
+unsafe extern "C" fn tick(ctx: *const ContextV1, timer: i32, _user: *mut c_void) {
+    let Some(time) = time(ctx) else { return };
+    let _ = with_state(|state| {
+        if state.context == ctx && state.timer == timer {
+            state.render(time);
+        }
+    });
+}
+
+extern "C" fn create(page: *mut firmware_page_descriptor, parent: Obj, _data: Obj) -> i32 {
+    if page.is_null() || parent.is_null() {
+        return -22;
+    }
+    with_state(|state| {
+        let Some(time) = time(state.context) else {
+            return -38;
+        };
+        if !state.registered || state.screen.is_some() || !assets::ensure() {
+            return -5;
+        }
+        assets::ensure_fonts();
+        let Some(screen) = Screen::mount(
+            parent,
+            ScreenActions {
+                on_back: close,
+                on_select: open_entry,
+                on_about: open_about,
+                on_delete: request_delete,
+                on_delete_drag: delete_drag,
+                on_cancel_delete: cancel_delete,
+            },
+        ) else {
+            return -5;
+        };
+        let result = unsafe { (time.timer_start)(state.context, state.timer) };
+        if result != 0 {
+            screen.remove();
+            return result;
+        }
+        state.page = page;
+        state.screen = Some(screen);
+        state.visible = true;
+        state.render(time);
+        0
+    })
+    .unwrap_or(-16)
+}
+
+extern "C" fn resume(page: *mut firmware_page_descriptor) -> i32 {
+    with_state(|state| {
+        if state.page != page || state.screen.is_none() || state.visible {
+            return 0;
+        }
+        let Some(time) = time(state.context) else {
+            return -38;
+        };
+        let result = unsafe { (time.timer_start)(state.context, state.timer) };
+        if result == 0 {
+            state.visible = true;
+            state.render(time);
+        }
+        result
+    })
+    .unwrap_or(-16)
+}
+
+extern "C" fn pause(page: *mut firmware_page_descriptor) -> i32 {
+    with_state(|state| {
+        if state.page == page && state.visible {
+            state.visible = false;
+            if let Some(time) = time(state.context) {
+                let _ = unsafe { (time.timer_stop)(state.context, state.timer) };
+            }
+        }
+    });
+    0
+}
+
+extern "C" fn destroy(page: *mut firmware_page_descriptor) -> i32 {
+    pause(page);
+    with_state(|state| {
+        if state.page == page {
+            state.screen = None;
+            state.page = null_mut();
+        }
+    });
+    0
+}
+
+extern "C" fn signal(_page: *mut firmware_page_descriptor, _event: u32, _payload: Obj) -> i32 {
+    0
+}
+
+extern "C" fn close(_event: Obj) {
+    let page = with_state(|state| match &mut state.screen {
+        Some(screen) if screen.show_list() => null_mut(),
+        _ => state.page,
+    });
+    if let Some(page) = page.filter(|page| !page.is_null()) {
+        unsafe { activity_finish(page) };
+    }
+}
+
+extern "C" fn open_entry(event: Obj) {
+    let index = unsafe { lvx_event_get_user_data(event) };
+    with_state(|state| {
+        if let (Some(screen), Some(entry)) = (&mut state.screen, state.receiver.vault().get(index))
+        {
+            if screen.open_entry(index, entry) {
+                if let Some(time) = time(state.context) {
+                    state.render(time);
+                }
+            }
+        }
+    });
+}
+
+extern "C" fn open_about(_event: Obj) {
+    let _ = with_state(|state| {
+        if let Some(screen) = &mut state.screen {
+            screen.open_about();
+        }
+    });
+}
+
+extern "C" fn request_delete(_event: Obj) {
+    let _ = with_state(|state| {
+        if let Some(screen) = &state.screen {
+            screen.request_delete();
+        }
+    });
+}
+
+extern "C" fn cancel_delete(_event: Obj) {
+    let _ = with_state(|state| {
+        if let Some(screen) = &mut state.screen {
+            screen.cancel_delete();
+        }
+    });
+}
+
+extern "C" fn delete_drag(event: Obj) {
+    let _ = with_state(|state| {
+        let confirmed = state
+            .screen
+            .as_mut()
+            .is_some_and(|screen| screen.drag_delete(event));
+        if !confirmed {
+            return;
+        }
+        let Some(index) = state.screen.as_ref().and_then(Screen::delete_target) else {
+            return;
+        };
+        let context = state.context.cast::<CanopusContext>();
+        if state
+            .receiver
+            .remove_entry(index, |vault| storage::save(context, vault).is_ok())
+        {
+            state.storage_error = false;
+            if let Some(screen) = &mut state.screen {
+                let _ = screen.show_list();
+            }
+            if let Some(time) = time(state.context) {
+                state.render(time);
+            }
+        } else if let Some(screen) = &mut state.screen {
+            screen.delete_failed();
+        }
+    });
+}
+
+extern "C" fn publish(ctx: *const ContextV1, stage: u32) -> i32 {
+    with_state(|state| match stage {
+        1 if !state.registered => {
+            let page = addr_of_mut!(DESCRIPTOR);
+            unsafe {
+                (*page).page_name = c"bandtotp_home".as_ptr().cast_mut().cast();
+                (*page).on_signal = signal as *const () as Obj;
+                (*page).on_create = create as *const () as Obj;
+                (*page).on_resume = resume as *const () as Obj;
+                (*page).on_pause = pause as *const () as Obj;
+                (*page).on_ui_destroy = destroy as *const () as Obj;
+            }
+            let pages = [page.cast::<c_void>()];
+            let entry = AppEntryV1 {
+                struct_size: size_of::<AppEntryV1>() as u32,
+                label: APP_NAME.as_ptr(),
+                icon: null(),
+                pages: pages.as_ptr(),
+                page_count: pages.len() as u32,
+            };
+            match unsafe { launcher::register_app(ctx.cast(), &entry) } {
+                Ok(_) => {
+                    state.registered = true;
+                    0
+                }
+                Err(error) => error,
+            }
+        }
+        1 => 0,
+        2 if state.registered => 0,
+        _ => -22,
+    })
+    .unwrap_or(-16)
+}
+
+const fn pack<const N: usize>(source: &[u8]) -> [u8; N] {
+    let mut output = [0; N];
+    let mut index = 0;
+    while index < source.len() && index < N {
+        output[index] = source[index];
+        index += 1;
+    }
+    output
+}
+
+#[cfg(feature = "target-xiaomi-band-10-pro-3-101-043")]
+const TARGET_ID: &[u8] = b"xiaomi-band-10-pro-3.101.043";
+#[cfg(feature = "target-xiaomi-band-11-4-100-155")]
+const TARGET_ID: &[u8] = b"xiaomi-band-11-4.100.155";
+
+#[no_mangle]
+pub static canopus_module_descriptor: ModuleDescriptorV1 = ModuleDescriptorV1 {
+    struct_size: size_of::<ModuleDescriptorV1>() as u32,
+    abi_major: ABI_MAJOR,
+    abi_minor: ABI_MINOR,
+    flags: FLAG_HAS_NATIVE_APP
+        | FLAG_NATIVE_APP_STANDALONE
+        | FLAG_REGISTERS_LAUNCHER_ENTRY
+        | FLAG_REQUIRES_UI_DISPATCHER
+        | FLAG_APP_UNREGISTER_REBOOT_REQUIRED,
+    module_id: pack(b"bandtotp"),
+    module_version: pack(env!("CARGO_PKG_VERSION").as_bytes()),
+    build_id: pack(concat!("bandtotp-", env!("CARGO_PKG_VERSION")).as_bytes()),
+    target_id: pack(TARGET_ID),
+    prepare: Some(prepare),
+    activate: Some(activate),
+    deactivate: Some(deactivate),
+    stop: Some(deactivate),
+    query: None,
+    publish_native_app: None,
+    publish_native_app_stage: Some(publish),
+};

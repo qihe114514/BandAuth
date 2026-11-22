@@ -1,0 +1,26 @@
+[package]
+name = "bandtotp-companion"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bandtotp-core = { path = "../core" }
+base64 = "0.22"
+data-encoding = "2.9"
+keyroost-import = { version = "0.16.0", features = ["bulk"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+urlencoding = "2.1"
+wit-bindgen = { version = "0.57.1", features = ["async", "async-spawn"] }
+
+[dev-dependencies]
+heapless = "0.8"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "z"
+panic = "abort"

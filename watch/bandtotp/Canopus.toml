@@ -1,0 +1,98 @@
+schema = 1
+
+[module]
+id = "bandtotp"
+version = "0.1.0"
+version_code = 1
+kind = "target"
+language = "rust"
+lifecycle = "resident-after-activation"
+canopus_abi = "2"
+
+[build]
+sources = ["Cargo.toml"]
+
+[targets]
+include = ["xiaomi-band-10-pro-3.101.043", "xiaomi-band-11-4.100.155"]
+
+[resources]
+files = [
+    "assets/brands/alipay.bin",
+    "assets/brands/amazon.bin",
+    "assets/brands/apple.bin",
+    "assets/brands/atlassian.bin",
+    "assets/brands/aws.bin",
+    "assets/brands/behance.bin",
+    "assets/brands/bilibili.bin",
+    "assets/brands/bitbucket.bin",
+    "assets/brands/bluesky.bin",
+    "assets/brands/brave.bin",
+    "assets/brands/cloudflare.bin",
+    "assets/brands/codepen.bin",
+    "assets/brands/dev.bin",
+    "assets/brands/deviantart.bin",
+    "assets/brands/digital-ocean.bin",
+    "assets/brands/discord.bin",
+    "assets/brands/docker.bin",
+    "assets/brands/dribbble.bin",
+    "assets/brands/dropbox.bin",
+    "assets/brands/facebook.bin",
+    "assets/brands/figma.bin",
+    "assets/brands/firefox-browser.bin",
+    "assets/brands/flickr.bin",
+    "assets/brands/github.bin",
+    "assets/brands/gitlab.bin",
+    "assets/brands/google.bin",
+    "assets/brands/hackerrank.bin",
+    "assets/brands/instagram.bin",
+    "assets/brands/jira.bin",
+    "assets/brands/kickstarter.bin",
+    "assets/brands/lastfm.bin",
+    "assets/brands/linkedin.bin",
+    "assets/brands/mastodon.bin",
+    "assets/brands/medium.bin",
+    "assets/brands/meta.bin",
+    "assets/brands/microsoft.bin",
+    "assets/brands/npm.bin",
+    "assets/brands/openai.bin",
+    "assets/brands/opera.bin",
+    "assets/brands/patreon.bin",
+    "assets/brands/paypal.bin",
+    "assets/brands/pinterest.bin",
+    "assets/brands/playstation.bin",
+    "assets/brands/qq.bin",
+    "assets/brands/quora.bin",
+    "assets/brands/reddit.bin",
+    "assets/brands/rocketchat.bin",
+    "assets/brands/salesforce.bin",
+    "assets/brands/shopify.bin",
+    "assets/brands/slack.bin",
+    "assets/brands/snapchat.bin",
+    "assets/brands/soundcloud.bin",
+    "assets/brands/spotify.bin",
+    "assets/brands/stack-overflow.bin",
+    "assets/brands/steam.bin",
+    "assets/brands/stripe.bin",
+    "assets/brands/telegram.bin",
+    "assets/brands/threads.bin",
+    "assets/brands/tiktok.bin",
+    "assets/brands/trello.bin",
+    "assets/brands/tumblr.bin",
+    "assets/brands/twitch.bin",
+    "assets/brands/unity.bin",
+    "assets/brands/vimeo.bin",
+    "assets/brands/vk.bin",
+    "assets/brands/weibo.bin",
+    "assets/brands/weixin.bin",
+    "assets/brands/whatsapp.bin",
+    "assets/brands/wikipedia-w.bin",
+    "assets/brands/wix.bin",
+    "assets/brands/wordpress.bin",
+    "assets/brands/x-twitter.bin",
+    "assets/brands/xbox.bin",
+    "assets/brands/yahoo.bin",
+    "assets/brands/yandex.bin",
+    "assets/brands/youtube.bin",
+    "assets/brands/zhihu.bin",
+    "assets/brands/zoom.bin",
+]

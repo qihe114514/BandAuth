@@ -1,0 +1,11 @@
+{
+  "title": "BandTOTP",
+  "manifest": "Cargo.toml",
+  "features": ["devbox"],
+  "devices": [
+    "xiaomi-band-10-pro-3.101.043",
+    "xiaomi-band-11-4.100.155"
+  ],
+  "source": "src/screen.rs",
+  "watch": ["assets/brands"]
+}

@@ -1,0 +1,36 @@
+# Band TOTP
+
+面向 Canopus 手环的 TOTP 验证码工具，配套 AstroBox 插件用于本地密钥管理。手环界面遵循参考图的黑底与绿色强调色，并根据 Aeris UI 提供的屏幕视口和安全区适配不同设备。
+
+## 功能
+
+- 生成标准 TOTP（SHA-1、SHA-256、SHA-512；6 位或 8 位；自定义周期）和 Steam 验证码。
+- 通过 AstroBox 插件管理最多 32 条密钥，支持常见 otpauth URI、Google Authenticator 迁移数据、Aegis JSON 和 2FAS JSON 格式。
+- 在用户确认后，以 CanopusConnect 将 AstroBox 本地密钥库替换同步到选定手环，并传送当前 UTC 时间；设备回传事务确认。
+- 密钥仅本地保存，为明文且无口令或加密保护。导入、导出文件同样是明文；请自行保管设备与备份文件。
+- Logo 目录作为离线资源内置；无法识别的发行方使用名称标识。
+
+## 项目结构
+
+- `core/`：`no_std` TOTP、时钟锚点和设备同步协议。
+- `companion/`：AstroBox WASI 3 插件、导入导出、明文密钥库与 CanopusConnect 同步。
+- `watch/bandtotp/`：Canopus 手环模块、Aeris 原生页面与 DevBox 预览入口。
+
+## 检查与构建
+
+桌面可运行的内核测试：
+
+```powershell
+cargo test --manifest-path core/Cargo.toml
+```
+
+AstroBox 插件测试与 WASI 构建：
+
+```powershell
+cargo test --manifest-path companion/Cargo.toml
+cargo build --manifest-path companion/Cargo.toml --target wasm32-wasip2 --release
+```
+
+手环需在配置好匹配 Canopus SDK 与目标私有依赖的环境中，通过 `canopus build` / `canopus package` 构建。Aeris DevBox 使用 `watch/bandtotp/aeris.config.toml` 的两款目标和共享页面源码；启动器和 Emscripten 工具链需按 [Aeris DevBox 文档](https://abox.run/docs/canopus-dev/devbox)安装。
+
+**当前设备范围：** Xiaomi Band 10 Pro `3.101.043`、Band 11 `4.100.155`。原生页面注册和密钥同步需要在 DevBox / Mirage / 真机上进一步验证；源码构建本身不能证明设备固件行为。
