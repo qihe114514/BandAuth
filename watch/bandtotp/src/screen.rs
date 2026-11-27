@@ -15,6 +15,7 @@ use bandtotp_core::{Entry, Vault, MAX_ENTRIES};
 
 mod band11;
 mod info;
+mod title_motion;
 
 #[cfg(target_arch = "wasm32")]
 use aeris_ui::devbox::bindings::{
@@ -104,6 +105,8 @@ pub struct Screen {
     list: Obj,
     detail: Obj,
     about: Obj,
+    about_title: Obj,
+    shared_about_header: bool,
     build_info: Obj,
     delete_overlay: Obj,
     delete_open: bool,
@@ -175,7 +178,14 @@ impl Screen {
         let safe = viewport.content();
         let main = mount_surface(root, viewport)?;
         let home = mount_surface(main, viewport)?;
-        let about = info::mount_about(root, viewport, actions.on_back, actions.on_build_info)?;
+        let shared_about_header = viewport == DisplayProfile::BAND_10_PRO.viewport;
+        let (about, about_title) = info::mount_about(
+            if shared_about_header { main } else { root },
+            viewport,
+            actions.on_back,
+            actions.on_build_info,
+            shared_about_header,
+        )?;
         let build_info = info::mount_build_info(root, viewport, actions.on_back)?;
         let band11 = viewport == DisplayProfile::BAND_11.viewport;
         let navigation = NavigationLayout::new(viewport);
@@ -234,6 +244,8 @@ impl Screen {
             list: NULL,
             detail,
             about,
+            about_title,
+            shared_about_header,
             build_info,
             delete_overlay,
             delete_open: false,
@@ -538,8 +550,16 @@ impl Screen {
     }
 
     pub fn open_about(&mut self) {
+        let from_home = self.view == View::List;
         self.view = View::About;
         self.detail_index = None;
+        if from_home {
+            if self.shared_about_header {
+                show_shared_header(true);
+            } else {
+                title_motion::enter(self.about_title, if self.band11 { 24 } else { 44 });
+            }
+        }
         self.show_current_page();
     }
 
@@ -565,6 +585,9 @@ impl Screen {
     pub fn show_list(&mut self) -> bool {
         if self.view == View::List {
             return false;
+        }
+        if self.shared_about_header && matches!(self.view, View::About | View::BuildInfo) {
+            show_shared_header(false);
         }
         self.view = View::List;
         self.detail_index = None;
@@ -607,30 +630,34 @@ impl Screen {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn settle_animations() {
         header::settle_secondary();
+        title_motion::finish();
         unsafe { device::anim::settle() };
     }
 
     pub fn stop_animations() {
         header::stop_secondary();
+        title_motion::finish();
         unsafe { device::anim::stop() };
     }
 
     fn show_current_page(&self) {
+        if self.view != View::About {
+            title_motion::finish();
+        }
         let current = match self.view {
             View::List => self.main,
             View::Detail if self.delete_open => self.delete_overlay,
             View::Detail => self.detail,
+            View::About if self.shared_about_header => self.main,
             View::About => self.about,
             View::BuildInfo => self.build_info,
         };
-        for page in [
-            self.main,
-            self.detail,
-            self.delete_overlay,
-            self.about,
-            self.build_info,
-        ] {
+        for page in [self.main, self.detail, self.delete_overlay, self.build_info] {
             unsafe { lvx_set_hidden(page, u32::from(page != current)) };
+        }
+        unsafe {
+            lvx_set_hidden(self.home, u32::from(self.view != View::List));
+            lvx_set_hidden(self.about, u32::from(self.view != View::About));
         }
     }
 
@@ -783,6 +810,13 @@ fn mount_navigation(parent: Obj, layout: NavigationLayout, actions: ScreenAction
         );
     }
     Some(())
+}
+
+fn show_shared_header(about: bool) {
+    header::show_secondary(about);
+    if title_motion::reduced_motion() {
+        header::settle_secondary();
+    }
 }
 
 fn mount_redmi_navigation(parent: Obj, viewport: Viewport, on_action: Callback) -> Option<()> {

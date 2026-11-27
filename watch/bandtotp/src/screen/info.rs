@@ -1,9 +1,9 @@
 use aeris_ui::device::{self, page, round_button, text_block};
 
 use super::{
-    lv, mount_list, mount_surface, page_indicator, set_label, Callback, Color, DisplayProfile,
-    Font, FooterLayout, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect, Viewport, APP_MARK,
-    ROW_GAP, TEXT_ALIGN,
+    lv, mount_list, mount_surface, page_indicator, set_label, title_motion, Callback, Color,
+    DisplayProfile, Font, FooterLayout, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect, Viewport,
+    APP_MARK, HEADER_HEIGHT, NULL, ROW_GAP, TEXT_ALIGN,
 };
 
 const APP_NAME: &str = "Band TOTP";
@@ -18,8 +18,19 @@ pub(super) fn mount_about(
     viewport: Viewport,
     on_back: Callback,
     on_build_info: Callback,
-) -> Option<Obj> {
-    let (surface, area) = mount_frame(root, viewport, "关于", on_back)?;
+    shared_header: bool,
+) -> Option<(Obj, Obj)> {
+    let (surface, area, title) = if shared_header {
+        let safe = viewport.content();
+        let top = safe.y + HEADER_HEIGHT;
+        (
+            mount_surface(root, viewport)?,
+            Rect::new(safe.x, top, safe.w, viewport.bounds().h - top),
+            NULL,
+        )
+    } else {
+        mount_frame(root, viewport, "关于", on_back, true)?
+    };
     let compact = viewport == DisplayProfile::BAND_11.viewport;
     let credit_height = if compact { 82 } else { ONE_LINE };
     mount_identity(surface, area, compact)?;
@@ -51,7 +62,7 @@ pub(super) fn mount_about(
             options,
         )
     };
-    (!button.is_null()).then_some(surface)
+    (!button.is_null()).then_some((surface, title))
 }
 
 fn mount_identity(parent: Obj, area: Rect, compact: bool) -> Option<()> {
@@ -99,7 +110,7 @@ fn mount_identity(parent: Obj, area: Rect, compact: bool) -> Option<()> {
 }
 
 pub(super) fn mount_build_info(root: Obj, viewport: Viewport, on_back: Callback) -> Option<Obj> {
-    let (surface, area) = mount_frame(root, viewport, BUILD_INFO, on_back)?;
+    let (surface, area, _) = mount_frame(root, viewport, BUILD_INFO, on_back, false)?;
     let band11 = viewport == DisplayProfile::BAND_11.viewport;
     let padding = if band11 {
         ROW_GAP
@@ -133,7 +144,8 @@ fn mount_frame(
     viewport: Viewport,
     title: &str,
     on_back: Callback,
-) -> Option<(Obj, Rect)> {
+    animated_title: bool,
+) -> Option<(Obj, Rect, Obj)> {
     let surface = mount_surface(root, viewport)?;
     let band11 = viewport == DisplayProfile::BAND_11.viewport;
     let options = HeaderOptions {
@@ -141,7 +153,14 @@ fn mount_frame(
         on_left: (!band11).then_some(on_back),
         ..Default::default()
     };
-    let header = unsafe { HeaderBar::new_for_viewport(surface, viewport, title, None, options) }?;
+    let stock_title = if animated_title { "" } else { title };
+    let header =
+        unsafe { HeaderBar::new_for_viewport(surface, viewport, stock_title, None, options) }?;
+    let title_layer = if animated_title {
+        title_motion::mount(header.root(), viewport, header.height(), title)?
+    } else {
+        NULL
+    };
     let safe = viewport.content();
     let top = header.height()
         + if viewport == DisplayProfile::BAND_10_PRO.viewport {
@@ -171,7 +190,11 @@ fn mount_frame(
             )?;
         }
     }
-    Some((surface, Rect::new(safe.x, top, safe.w, bottom - top)))
+    Some((
+        surface,
+        Rect::new(safe.x, top, safe.w, bottom - top),
+        title_layer,
+    ))
 }
 
 fn text(parent: Obj, area: Rect, title: &str, body: &str) -> Option<Obj> {
