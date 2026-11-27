@@ -183,12 +183,12 @@ impl Screen {
         let list_area = viewport.vertical_content();
         let safe_bottom_inset = (list_area.bottom() - safe.bottom()) as u32;
         let footer_inset = FooterLayout::new(viewport).content_inset as u32;
-        let list_bottom_padding = (safe_bottom_inset + LIST_BOTTOM_PADDING).max(footer_inset);
-        let home_bottom_padding = if band11 {
-            list_bottom_padding.max(band11::list_footer_inset(viewport)?)
+        let footer_inset = if band11 {
+            footer_inset.max(band11::list_footer_inset(viewport)?)
         } else {
-            list_bottom_padding
+            footer_inset
         };
+        let list_bottom_padding = (safe_bottom_inset + LIST_BOTTOM_PADDING).max(footer_inset);
         let list_inset = ROW_GAP
             + if band11 {
                 band11::mount_home_header(home, viewport, actions)?
@@ -214,9 +214,7 @@ impl Screen {
             return None;
         }
         if band11 {
-            let header_bottom =
-                band11::mount_about(about, about_scroll, viewport, actions.on_back)?;
-            lv::style(about_scroll, PAD_TOP, (header_bottom + ROW_GAP) as u32);
+            band11::mount_about(about, about_scroll, viewport, actions.on_back)?;
         } else {
             mount_about(about_scroll, safe.w - 8)?;
         }
@@ -267,7 +265,7 @@ impl Screen {
             delete_open: false,
             list_area,
             list_inset,
-            list_bottom_padding: home_bottom_padding,
+            list_bottom_padding,
             band11,
             row_codes: [RowCode::EMPTY; MAX_ENTRIES],
             notice,

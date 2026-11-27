@@ -35,7 +35,7 @@ pub(super) fn mount_home_header(
     viewport: Viewport,
     actions: ScreenActions,
 ) -> Option<i32> {
-    let top = mount_header(parent, viewport, "验证码", None)?;
+    let top = mount_header(parent, viewport, "验证码")?;
     unsafe { page_indicator::footer_background_in(parent, viewport) };
     mount_footer_action(
         parent,
@@ -53,7 +53,7 @@ pub(super) fn mount_detail(
     actions: ScreenActions,
 ) -> Option<(Obj, DetailLabels)> {
     let parent = mount_surface(root, viewport)?;
-    let top = mount_header(parent, viewport, "详情", None)?;
+    let top = mount_header(parent, viewport, "详情")?;
     let safe = viewport.content();
     let area = safe.horizontal_inset(8)?;
     let brand = label(
@@ -201,7 +201,7 @@ pub(super) fn mount_about(
     scroll: Obj,
     viewport: Viewport,
     on_back: Callback,
-) -> Option<i32> {
+) -> Option<()> {
     let safe = viewport.content();
     let sections = [
         ("BandTOTP", "本地验证码", 84),
@@ -222,9 +222,22 @@ pub(super) fn mount_about(
         }?;
         top += height;
     }
-    let header_bottom = mount_header(parent, viewport, "关于", Some(on_back))?;
-    unsafe { page_indicator::footer_background_in(parent, viewport) };
-    Some(header_bottom)
+    mount_header(parent, viewport, "关于")?;
+    unsafe {
+        page_indicator::footer_background_in(parent, viewport);
+        round_button::create(
+            parent,
+            edge_slot(viewport),
+            round_button::Icon::Back,
+            round_button::Options {
+                position: round_button::Position::Bottom,
+                ..Default::default()
+            },
+            Some(on_back),
+            0,
+        )?;
+    }
+    Some(())
 }
 
 pub(super) fn mount_row(
@@ -289,38 +302,7 @@ pub(super) fn mount_row(
     Some((card, code))
 }
 
-fn mount_header(
-    parent: Obj,
-    viewport: Viewport,
-    title: &str,
-    on_back: Option<Callback>,
-) -> Option<i32> {
-    let header_y = if let Some(on_back) = on_back {
-        let back_options = round_button::Options {
-            position: round_button::Position::Top,
-            ..Default::default()
-        };
-        let slot = edge_slot(viewport);
-        let bottom = back_options.bounds(slot)?.bottom();
-        let cap = unsafe { lv::background(parent, slot.w, bottom, Color::Background.resolve(), 0) };
-        if cap.is_null() {
-            return None;
-        }
-        unsafe {
-            lvx_object_clear_flag(cap, lv::CLICKABLE | lv::SCROLLABLE);
-            round_button::create(
-                parent,
-                slot,
-                round_button::Icon::Back,
-                back_options,
-                Some(on_back),
-                0,
-            )?;
-        }
-        bottom
-    } else {
-        0
-    };
+fn mount_header(parent: Obj, viewport: Viewport, title: &str) -> Option<i32> {
     let options = HeaderOptions {
         style: HeaderStyle::Navigation,
         ..Default::default()
@@ -341,9 +323,8 @@ fn mount_header(
         lvx_image_set_scale(shade, scale_x, scale_y);
         lvx_object_clear_flag(shade, lv::CLICKABLE | lv::SCROLLABLE);
         lvx_object_move_to_index(shade, 0);
-        lvx_object_align(header.root(), 1, 0, header_y);
     }
-    Some(header_y + header.height())
+    Some(header.height())
 }
 
 fn mount_footer_action(
