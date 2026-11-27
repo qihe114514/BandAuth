@@ -4,10 +4,11 @@ use aeris_ui::{
         confirm_slider::Slider,
         header::{self, HeaderBar, HeaderOptions, HeaderStyle},
         lv::{self, Font, Obj},
-        page,
+        page, page_indicator,
     },
     geometry::{DisplayProfile, Rect, Viewport},
     header::{HEADER_HEIGHT, HEADER_WIDTH},
+    page_indicator::FooterLayout,
     theme::{ButtonTheme, Color, Rgb},
 };
 use bandtotp_core::{Entry, Vault, MAX_ENTRIES};
@@ -16,19 +17,21 @@ use bandtotp_core::{Entry, Vault, MAX_ENTRIES};
 use aeris_ui::devbox::bindings::{
     gallery_prefers_reduced_motion, lvx_image_set_scale, lvx_label_set_long_mode,
     lvx_label_set_text, lvx_object_align, lvx_object_clear_flag, lvx_object_delete,
-    lvx_object_set_size, lvx_set_hidden, lvx_timer_create, lvx_timer_delete,
+    lvx_object_move_to_index, lvx_object_set_size, lvx_set_hidden, lvx_timer_create,
+    lvx_timer_delete,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use canopus_target_private::{
     lvx_image_set_scale, lvx_label_set_long_mode, lvx_label_set_text, lvx_object_align,
-    lvx_object_clear_flag, lvx_object_delete, lvx_object_set_size, lvx_set_hidden,
-    lvx_timer_create, lvx_timer_delete,
+    lvx_object_clear_flag, lvx_object_delete, lvx_object_move_to_index, lvx_object_set_size,
+    lvx_set_hidden, lvx_timer_create, lvx_timer_delete,
 };
 
 use crate::brand;
 
 const ROW_HEIGHT: i32 = 98;
 const ROW_GAP: i32 = 8;
+const LIST_BOTTOM_PADDING: u32 = 18;
 const LOGO_SIZE: i32 = 52;
 const REDMI_HEADER_HEIGHT: i32 = 108;
 const REDMI_TITLE_Y: i32 = 64;
@@ -105,6 +108,7 @@ pub struct Screen {
     delete_open: bool,
     list_area: Rect,
     list_inset: i32,
+    list_bottom_padding: u32,
     row_codes: [RowCode; MAX_ENTRIES],
     notice: Obj,
     detail_brand: Obj,
@@ -144,6 +148,10 @@ impl Screen {
         let about = mount_surface(main, viewport)?;
         let navigation = NavigationLayout::new(viewport);
         let scroll_area = Rect::new(safe.x, 0, safe.w, safe.bottom());
+        let list_area = Rect::new(safe.x, 0, safe.w, viewport.bounds().bottom());
+        let safe_bottom_inset = (list_area.bottom() - safe.bottom()) as u32;
+        let footer_inset = FooterLayout::new(viewport).content_inset as u32;
+        let list_bottom_padding = (safe_bottom_inset + LIST_BOTTOM_PADDING).max(footer_inset);
         let list_inset = navigation.bottom + ROW_GAP;
         let (detail, detail_top) = mount_page(
             root,
@@ -315,7 +323,7 @@ impl Screen {
             )
         }?;
 
-        let about_scroll = mount_list(about, scroll_area, list_inset);
+        let about_scroll = mount_list(about, scroll_area, list_inset, LIST_BOTTOM_PADDING);
         if about_scroll.is_null() {
             return None;
         }
@@ -362,6 +370,7 @@ impl Screen {
             mount_navigation(main, navigation, actions)?;
             (NULL, NULL)
         };
+        unsafe { page_indicator::footer_background_in(home, viewport) };
         let screen = Self {
             root,
             main,
@@ -373,8 +382,9 @@ impl Screen {
             about_title,
             delete_overlay,
             delete_open: false,
-            list_area: scroll_area,
+            list_area,
             list_inset,
+            list_bottom_padding,
             row_codes: [RowCode::EMPTY; MAX_ENTRIES],
             notice,
             detail_brand,
@@ -571,10 +581,17 @@ impl Screen {
             self.list = NULL;
         }
         self.row_codes = [RowCode::EMPTY; MAX_ENTRIES];
-        let list = mount_list(self.home, self.list_area, self.list_inset);
+        let list = mount_list(
+            self.home,
+            self.list_area,
+            self.list_inset,
+            self.list_bottom_padding,
+        );
         if list.is_null() {
             return false;
         }
+        let below_footer = -2;
+        unsafe { lvx_object_move_to_index(list, below_footer) };
         let width = self.list_area.w - 8;
         let compact = width < 240;
         let (logo_x, text_gap, end_inset) = if compact { (4, 4, 4) } else { (20, 16, 12) };
@@ -971,10 +988,10 @@ fn mount_icon_button(
     Some(())
 }
 
-fn mount_list(parent: Obj, area: Rect, top: i32) -> Obj {
+fn mount_list(parent: Obj, area: Rect, top: i32, bottom_padding: u32) -> Obj {
     let list = unsafe { page::scroll_in(parent, area) };
     lv::style(list, PAD_TOP, top as u32);
-    lv::style(list, PAD_BOTTOM, 18);
+    lv::style(list, PAD_BOTTOM, bottom_padding);
     list
 }
 
