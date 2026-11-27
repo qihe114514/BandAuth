@@ -3,7 +3,7 @@
   "icon": "icon.png",
   "version": "0.1.0",
   "description": "本地管理 TOTP 密钥并同步到 Canopus 手环模块",
-  "author": "Band TOTP",
+  "author": "其核",
   "website": "https://abox.run/docs/canopus-dev",
   "entry": "bandtotp_companion.wasm",
   "wasi_version": 3,

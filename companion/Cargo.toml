@@ -16,6 +16,9 @@ serde_json = "1"
 urlencoding = "2.1"
 wit-bindgen = { version = "0.57.1", features = ["async", "async-spawn"] }
 
+[build-dependencies]
+serde_json = "1"
+
 [dev-dependencies]
 heapless = "0.8"
 

@@ -10,6 +10,7 @@ use bandtotp_core::{Entry, MAX_ENTRIES, MAX_UNIX_MS, MIN_UNIX_MS, wire};
 use base64::Engine;
 use serde_json::Value;
 
+mod about;
 mod formats;
 mod sync;
 mod vault;
@@ -20,9 +21,7 @@ wit_bindgen::generate!({
     generate_all,
 });
 
-use astrobox::psys_host_v4::{
-    canopusconnect as host_canopusconnect, clipboard, device, dialog, timer, ui,
-};
+use astrobox::psys_host_v4::{canopusconnect as host_canopusconnect, device, dialog, timer, ui};
 use exports::astrobox::psys_plugin_v4::{canopusconnect, event, lifecycle};
 
 const MODULE_NAME: &str = "bandtotp";
@@ -102,6 +101,12 @@ impl event::Guest for Plugin {
     }
 
     async fn on_ui_event(event_id: String, ui_event: ui::Event, event_payload: String) -> String {
+        if event_id == about::OPEN_EVENT {
+            if ui_event == ui::Event::Click {
+                about::show().await;
+            }
+            return String::new();
+        }
         let edits_entry = handle_input_event(&event_id, ui_event, &event_payload);
         if edits_entry {
             return String::new();
@@ -113,7 +118,6 @@ impl event::Guest for Plugin {
             "export" => export_file().await,
             "sync" => sync_selected_device().await,
             id if id.starts_with("entry-delete-") => delete_entry(id).await,
-            id if id.starts_with("entry-copy-") => copy_entry_code(id).await,
             _ => Ok(()),
         };
         if let Err(error) = result {
@@ -587,25 +591,6 @@ async fn delete_entry(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn copy_entry_code(id: &str) -> Result<(), String> {
-    let index = id
-        .strip_prefix("entry-copy-")
-        .and_then(|index| index.parse::<usize>().ok())
-        .ok_or_else(|| "无效的密钥索引。".to_string())?;
-    let entries = vault::load()?;
-    let entry = entries
-        .get(index)
-        .ok_or_else(|| "该密钥已不存在。".to_string())?;
-    let code = entry
-        .code(unix_time_ms()? / 1_000)
-        .map_err(|_| "无法生成当前一次性验证码。".to_string())?;
-    clipboard::write_text(code.as_str().to_string())
-        .await
-        .map_err(|error| format!("复制验证码失败：{error}"))?;
-    set_message("验证码已复制到剪贴板。".to_string());
-    Ok(())
-}
-
 fn insert_entries(new_entries: Vec<Entry>) -> Result<(), String> {
     let mut entries = vault::load()?;
     if entries.len() + new_entries.len() > MAX_ENTRIES {
@@ -680,10 +665,18 @@ async fn render(id: &str) {
         "box-sizing:border-box;width:100%;max-width:900px;margin:0 auto;padding:24px;font:14px system-ui,sans-serif;color:#192327;background:#f1f5f3;"
     };
     let mut root = element(ui::ElementType::Div, None).prop("style", root_style);
-    root = root.child(element(ui::ElementType::Div, Some("Band TOTP")).prop(
-        "style",
-        "font-size:26px;font-weight:750;color:#153f3c;line-height:1.1;",
-    ));
+    root = root.child(
+        element(ui::ElementType::Div, None)
+            .prop(
+                "style",
+                "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;",
+            )
+            .child(element(ui::ElementType::Div, Some(about::APP_NAME)).prop(
+                "style",
+                "font-size:26px;font-weight:750;color:#153f3c;line-height:1.1;",
+            ))
+            .child(button("关于", about::OPEN_EVENT, false)),
+    );
     root = root.child(
         element(
             ui::ElementType::P,
@@ -714,9 +707,6 @@ async fn render(id: &str) {
         );
     }
     for (index, entry) in entries.iter().enumerate() {
-        let code = entry
-            .code(unix_time_ms().unwrap_or(0) / 1_000)
-            .unwrap_or_default();
         let account = if entry.account.is_empty() {
             ""
         } else {
@@ -736,15 +726,11 @@ async fn render(id: &str) {
             "style",
             "margin-top:2px;color:#66736f;overflow-wrap:anywhere;",
         ));
-        item = item.child(element(ui::ElementType::Div, Some(code.as_str())).prop(
-            "style",
-            "margin:10px 0;font:700 28px ui-monospace,monospace;color:#183c39;",
-        ));
-        let mut actions = element(ui::ElementType::Div, None)
-            .prop("style", "display:flex;gap:8px;flex-wrap:wrap;");
-        actions = actions.child(button("复制验证码", &format!("entry-copy-{index}"), false));
-        actions = actions.child(button("删除", &format!("entry-delete-{index}"), false));
-        item = item.child(actions);
+        item = item.child(
+            element(ui::ElementType::Div, None)
+                .prop("style", "margin-top:10px;")
+                .child(button("删除", &format!("entry-delete-{index}"), false)),
+        );
         list = list.child(item);
     }
     root = root.child(list);
