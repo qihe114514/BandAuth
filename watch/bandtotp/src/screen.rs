@@ -13,6 +13,8 @@ use aeris_ui::{
 };
 use bandtotp_core::{Entry, Vault, MAX_ENTRIES};
 
+mod band11;
+
 #[cfg(target_arch = "wasm32")]
 use aeris_ui::devbox::bindings::{
     gallery_prefers_reduced_motion, lvx_image_set_scale, lvx_label_set_long_mode,
@@ -109,6 +111,7 @@ pub struct Screen {
     list_area: Rect,
     list_inset: i32,
     list_bottom_padding: u32,
+    band11: bool,
     row_codes: [RowCode; MAX_ENTRIES],
     notice: Obj,
     detail_brand: Obj,
@@ -116,14 +119,42 @@ pub struct Screen {
     detail_code: Obj,
     detail_remaining: Obj,
     detail_message: Obj,
-    detail_progress: Obj,
+    detail_progress: DetailProgress,
     slider: Slider,
     revision: u32,
     detail_index: Option<usize>,
     view: View,
     on_select: Callback,
-    detail_progress_width: i32,
     detail_second: Option<u64>,
+}
+
+struct DetailLabels {
+    brand: Obj,
+    account: Obj,
+    code: Obj,
+    remaining: Obj,
+    message: Obj,
+    progress: DetailProgress,
+}
+
+enum DetailProgress {
+    Legacy { fill: Obj, width: i32 },
+    Aeris(device::progress_bar::ProgressBar),
+}
+
+impl DetailProgress {
+    fn set(&mut self, elapsed: u64, period: u64) {
+        match self {
+            Self::Legacy { fill, width } => {
+                let pixels = (u64::from(*width as u32) * elapsed).div_ceil(period) as i32;
+                unsafe { lvx_object_set_size(*fill, pixels.max(1), 5) };
+            }
+            Self::Aeris(bar) => {
+                let steps = u64::from(aeris_ui::progress_ring::STEPS);
+                bar.set((steps * elapsed / period) as u32);
+            }
+        }
+    }
 }
 
 impl Screen {
@@ -146,13 +177,114 @@ impl Screen {
         let main = mount_surface(root, viewport)?;
         let home = mount_surface(main, viewport)?;
         let about = mount_surface(main, viewport)?;
+        let band11 = viewport == DisplayProfile::BAND_11.viewport;
         let navigation = NavigationLayout::new(viewport);
         let scroll_area = Rect::new(safe.x, 0, safe.w, safe.bottom());
-        let list_area = Rect::new(safe.x, 0, safe.w, viewport.bounds().bottom());
+        let list_area = viewport.vertical_content();
         let safe_bottom_inset = (list_area.bottom() - safe.bottom()) as u32;
         let footer_inset = FooterLayout::new(viewport).content_inset as u32;
         let list_bottom_padding = (safe_bottom_inset + LIST_BOTTOM_PADDING).max(footer_inset);
-        let list_inset = navigation.bottom + ROW_GAP;
+        let list_inset = ROW_GAP
+            + if band11 {
+                band11::mount_home_header(home, viewport, actions)?
+            } else {
+                navigation.bottom
+            };
+        let (detail, labels, delete_overlay, slider) = if band11 {
+            let (detail, labels) = band11::mount_detail(root, viewport, actions)?;
+            let (delete_overlay, slider) = band11::mount_delete(root, viewport, actions)?;
+            (detail, labels, delete_overlay, slider)
+        } else {
+            let (detail, labels) = Self::mount_legacy_detail(root, viewport, actions)?;
+            let (delete_overlay, slider) = Self::mount_legacy_delete(root, viewport, actions)?;
+            (detail, labels, delete_overlay, slider)
+        };
+
+        let about_scroll = if band11 {
+            mount_list(about, list_area, list_inset, list_bottom_padding)
+        } else {
+            mount_list(about, scroll_area, list_inset, LIST_BOTTOM_PADDING)
+        };
+        if about_scroll.is_null() {
+            return None;
+        }
+        if band11 {
+            band11::mount_about(about, about_scroll, viewport, actions.on_back)?;
+        } else {
+            mount_about(about_scroll, safe.w - 8)?;
+        }
+        let notice = unsafe {
+            lv::label(
+                home,
+                b"\0",
+                safe.x + 12,
+                list_inset + 14,
+                safe.w - 24,
+                72,
+                MUTED,
+                Font::Small24,
+            )
+        };
+        if notice.is_null() {
+            return None;
+        }
+        let (about_header, about_title) = if band11 {
+            (NULL, NULL)
+        } else if viewport == DisplayProfile::REDMI_WATCH.viewport {
+            mount_redmi_navigation(home, viewport, "卡片", INFO_ICON, false, actions.on_about)?;
+            mount_redmi_navigation(
+                about,
+                viewport,
+                "关于",
+                assets::ICON_BACK,
+                true,
+                actions.on_back,
+            )?
+        } else {
+            mount_navigation(main, navigation, actions)?;
+            (NULL, NULL)
+        };
+        unsafe { page_indicator::footer_background_in(home, viewport) };
+        let screen = Self {
+            root,
+            main,
+            home,
+            list: NULL,
+            detail,
+            about,
+            about_header,
+            about_title,
+            delete_overlay,
+            delete_open: false,
+            list_area,
+            list_inset,
+            list_bottom_padding,
+            band11,
+            row_codes: [RowCode::EMPTY; MAX_ENTRIES],
+            notice,
+            detail_brand: labels.brand,
+            detail_account: labels.account,
+            detail_code: labels.code,
+            detail_remaining: labels.remaining,
+            detail_message: labels.message,
+            detail_progress: labels.progress,
+            slider,
+            revision: u32::MAX,
+            detail_index: None,
+            view: View::List,
+            on_select: actions.on_select,
+            detail_second: None,
+        };
+        screen.show_current_page();
+        Some(screen)
+    }
+
+    fn mount_legacy_detail(
+        root: Obj,
+        viewport: Viewport,
+        actions: ScreenActions,
+    ) -> Option<(Obj, DetailLabels)> {
+        let safe = viewport.content();
         let (detail, detail_top) = mount_page(
             root,
             viewport,
@@ -238,7 +370,41 @@ impl Screen {
         } else {
             NULL
         };
+        if [
+            detail_brand,
+            detail_account,
+            detail_code,
+            detail_remaining,
+            detail_message,
+            detail_progress,
+        ]
+        .iter()
+        .any(|object| object.is_null())
+        {
+            return None;
+        }
+        Some((
+            detail,
+            DetailLabels {
+                brand: detail_brand,
+                account: detail_account,
+                code: detail_code,
+                remaining: detail_remaining,
+                message: detail_message,
+                progress: DetailProgress::Legacy {
+                    fill: detail_progress,
+                    width: progress_width.max(1),
+                },
+            },
+        ))
+    }
 
+    fn mount_legacy_delete(
+        root: Obj,
+        viewport: Viewport,
+        actions: ScreenActions,
+    ) -> Option<(Obj, Slider)> {
+        let safe = viewport.content();
         let (delete_overlay, delete_top) = mount_page(
             root,
             viewport,
@@ -294,12 +460,7 @@ impl Screen {
                 "AstroBox 保留；下次同步可能恢复"
             },
         );
-        let slider_area = if viewport == DisplayProfile::BAND_11.viewport {
-            let top = note_detail_area.bottom() + ROW_GAP;
-            Rect::new(safe.x, top, safe.w, safe.bottom() - ROW_GAP - top)
-        } else {
-            Rect::new(safe.x, safe.bottom() - 104, safe.w, 88)
-        };
+        let slider_area = Rect::new(safe.x, safe.bottom() - 104, safe.w, 88);
         let slider = unsafe {
             Slider::create(
                 delete_overlay,
@@ -323,86 +484,7 @@ impl Screen {
             )
         }?;
 
-        let about_scroll = mount_list(about, scroll_area, list_inset, LIST_BOTTOM_PADDING);
-        if about_scroll.is_null() {
-            return None;
-        }
-        mount_about(about_scroll, safe.w - 8)?;
-        let notice = unsafe {
-            lv::label(
-                home,
-                b"\0",
-                safe.x + 12,
-                list_inset + 14,
-                safe.w - 24,
-                72,
-                MUTED,
-                Font::Small24,
-            )
-        };
-        if [
-            notice,
-            detail_brand,
-            detail_account,
-            detail_code,
-            detail_remaining,
-            detail_message,
-            detail_track,
-            detail_progress,
-        ]
-        .iter()
-        .any(|object| object.is_null())
-        {
-            return None;
-        }
-        let (about_header, about_title) = if viewport == DisplayProfile::REDMI_WATCH.viewport {
-            mount_redmi_navigation(home, viewport, "卡片", INFO_ICON, false, actions.on_about)?;
-            let (header, title) = mount_redmi_navigation(
-                about,
-                viewport,
-                "关于",
-                assets::ICON_BACK,
-                true,
-                actions.on_back,
-            )?;
-            (header, title)
-        } else {
-            mount_navigation(main, navigation, actions)?;
-            (NULL, NULL)
-        };
-        unsafe { page_indicator::footer_background_in(home, viewport) };
-        let screen = Self {
-            root,
-            main,
-            home,
-            list: NULL,
-            detail,
-            about,
-            about_header,
-            about_title,
-            delete_overlay,
-            delete_open: false,
-            list_area,
-            list_inset,
-            list_bottom_padding,
-            row_codes: [RowCode::EMPTY; MAX_ENTRIES],
-            notice,
-            detail_brand,
-            detail_account,
-            detail_code,
-            detail_remaining,
-            detail_message,
-            detail_progress,
-            slider,
-            revision: u32::MAX,
-            detail_index: None,
-            view: View::List,
-            on_select: actions.on_select,
-            detail_progress_width: progress_width.max(1),
-            detail_second: None,
-        };
-        screen.show_current_page();
-        Some(screen)
+        Some((delete_overlay, slider))
     }
 
     pub fn update(
@@ -450,13 +532,12 @@ impl Screen {
                 now,
                 self.detail_code,
                 self.detail_remaining,
-                self.detail_progress,
-                self.detail_progress_width,
+                &mut self.detail_progress,
             );
         } else if second.is_none() {
             set_label(self.detail_code, NO_CODE);
             set_label(self.detail_remaining, "等待时间同步");
-            unsafe { lvx_object_set_size(self.detail_progress, 1, 5) };
+            self.detail_progress.set(0, 1);
         }
         self.detail_second = second;
     }
@@ -479,6 +560,9 @@ impl Screen {
         self.view = View::About;
         self.detail_index = None;
         self.show_current_page();
+        if self.band11 {
+            return;
+        }
         if self.about_header.is_null() {
             show_navigation(true);
         } else {
@@ -503,7 +587,7 @@ impl Screen {
         self.view = View::List;
         self.detail_index = None;
         self.cancel_delete();
-        if leaving_about {
+        if leaving_about && !self.band11 {
             if self.about_header.is_null() {
                 show_navigation(false);
             } else {
@@ -590,7 +674,7 @@ impl Screen {
         if list.is_null() {
             return false;
         }
-        let below_footer = -2;
+        let below_footer = if self.band11 { 0 } else { -2 };
         unsafe { lvx_object_move_to_index(list, below_footer) };
         let width = self.list_area.w - 8;
         let compact = width < 240;
@@ -598,6 +682,15 @@ impl Screen {
         let text_x = logo_x + LOGO_SIZE + text_gap;
         let text_width = width - text_x - end_inset;
         for (index, entry) in vault.iter().enumerate() {
+            if self.band11 {
+                let Some((card, code)) = band11::mount_row(list, width, index, entry) else {
+                    unsafe { lvx_object_delete(list) };
+                    return false;
+                };
+                self.row_codes[index].label = code;
+                lv::bind(card, self.on_select, index);
+                continue;
+            }
             let y = index as i32 * (ROW_HEIGHT + ROW_GAP);
             let card = unsafe { lv::card_in(list, Rect::new(4, y, width, ROW_HEIGHT)) };
             if card.is_null() {
@@ -656,28 +749,19 @@ pub fn apply_theme() {
 struct NavigationLayout {
     x: i32,
     y: i32,
-    scale: u32,
     bottom: i32,
 }
 
 impl NavigationLayout {
     fn new(viewport: Viewport) -> Self {
         let safe = viewport.content();
-        let capsule = viewport == DisplayProfile::BAND_11.viewport;
-        let y = if capsule { safe.y - 29 } else { safe.y };
-        let scale = if capsule {
-            (safe.w * 256 / HEADER_WIDTH) as u32
-        } else {
-            256
-        };
         Self {
             x: safe.x,
-            y,
-            scale,
+            y: safe.y,
             bottom: if viewport == DisplayProfile::REDMI_WATCH.viewport {
                 REDMI_HEADER_HEIGHT
             } else {
-                y + ((HEADER_HEIGHT as u32 * scale).div_ceil(256)) as i32
+                safe.y + HEADER_HEIGHT
             },
         }
     }
@@ -706,12 +790,6 @@ fn mount_navigation(parent: Obj, layout: NavigationLayout, actions: ScreenAction
     }
     let bar = unsafe { device::font::clip(parent, HEADER_WIDTH, HEADER_HEIGHT, 0) }?;
     unsafe { lvx_object_align(bar, 1, layout.x, layout.y) };
-    if layout.scale != 256 {
-        lv::style(bar, lv::TRANSFORM_PIVOT_X, 0);
-        lv::style(bar, lv::TRANSFORM_PIVOT_Y, 0);
-        lv::style(bar, lv::TRANSFORM_SCALE_X, layout.scale);
-        lv::style(bar, lv::TRANSFORM_SCALE_Y, layout.scale);
-    }
     unsafe {
         header::build_secondary(
             bar,
@@ -894,7 +972,6 @@ fn mount_page(
 ) -> Option<(Obj, i32)> {
     let surface = mount_surface(root, viewport)?;
     let safe = viewport.content();
-    let capsule = viewport == DisplayProfile::BAND_11.viewport;
     let options = HeaderOptions {
         style: if viewport == DisplayProfile::REDMI_WATCH.viewport {
             HeaderStyle::CenterSimple
@@ -907,7 +984,7 @@ fn mount_page(
     let header = unsafe {
         if viewport == DisplayProfile::REDMI_WATCH.viewport {
             HeaderBar::new_for_viewport(surface, viewport, "", None, options)
-        } else if action.is_some() && !capsule {
+        } else if action.is_some() {
             HeaderBar::new_in(
                 surface,
                 Rect::new(safe.x, safe.y, safe.w - 78, safe.h),
@@ -940,9 +1017,7 @@ fn mount_page(
         set_label(title_label, title);
         lv::style(title_label, TEXT_ALIGN, 2);
     }
-    if capsule && capsule_back {
-        mount_icon_button(surface, assets::ICON_BACK, safe.x, 26, true, on_back)?;
-    } else if viewport == DisplayProfile::REDMI_WATCH.viewport && capsule_back {
+    if viewport == DisplayProfile::REDMI_WATCH.viewport && capsule_back {
         mount_icon_button(
             surface,
             assets::ICON_BACK,
@@ -953,14 +1028,14 @@ fn mount_page(
         )?;
     }
     if let Some((glyph, callback)) = action {
-        let (x, y, compact) = if viewport == DisplayProfile::REDMI_WATCH.viewport {
-            (safe.right() - 74, safe.y + 6, false)
-        } else if capsule {
-            (safe.right() - 68, 26, true)
-        } else {
-            (safe.right() - 74, safe.y + 6, false)
-        };
-        mount_icon_button(surface, glyph, x, y, compact, callback)?;
+        mount_icon_button(
+            surface,
+            glyph,
+            safe.right() - 74,
+            safe.y + 6,
+            false,
+            callback,
+        )?;
     }
     Some((surface, safe.y.max(header.height())))
 }
@@ -1112,8 +1187,7 @@ fn paint_code(
     now: u64,
     code_label: Obj,
     countdown_label: Obj,
-    progress: Obj,
-    progress_width: i32,
+    progress: &mut DetailProgress,
 ) {
     let period = u64::from(entry.period.max(1));
     let remaining = period - now % period;
@@ -1131,11 +1205,8 @@ fn paint_code(
     let mut cursor = copy_to(&mut seconds, text.as_bytes());
     cursor += write_decimal(&mut seconds[cursor..], remaining as u32);
     seconds[cursor] = 0;
-    let width = (progress_width as u64 * (period - remaining)).div_ceil(period) as i32;
-    unsafe {
-        lvx_label_set_text(countdown_label, seconds.as_ptr());
-        lvx_object_set_size(progress, width.max(1), 5);
-    }
+    unsafe { lvx_label_set_text(countdown_label, seconds.as_ptr()) };
+    progress.set(period - remaining, period);
 }
 
 fn set_label(label: Obj, value: &str) {

@@ -1,0 +1,336 @@
+use aeris_ui::device::{progress_bar::ProgressBar, text_block};
+
+use super::{
+    assets, brand, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_clear_flag,
+    lvx_object_move_to_index, mount_icon_button, mount_surface, page_indicator, set_label,
+    Callback, Color, DetailLabels, DetailProgress, Entry, Font, HeaderBar, HeaderOptions,
+    HeaderStyle, Obj, Rect, ScreenActions, Slider, Viewport, DELETE_ICON, INFO_ICON, LOGO_SIZE,
+    NO_CODE, ROW_GAP, TEXT_ALIGN,
+};
+
+const CARD_HEIGHT: i32 = 106;
+const CARD_INSET: i32 = 16;
+const LOGO_EDGE: i32 = 30;
+
+pub(super) fn mount_home_header(
+    parent: Obj,
+    viewport: Viewport,
+    actions: ScreenActions,
+) -> Option<i32> {
+    mount_header(
+        parent,
+        viewport,
+        "验证码",
+        actions.on_back,
+        Some((INFO_ICON, actions.on_about)),
+    )
+}
+
+pub(super) fn mount_detail(
+    root: Obj,
+    viewport: Viewport,
+    actions: ScreenActions,
+) -> Option<(Obj, DetailLabels)> {
+    let parent = mount_surface(root, viewport)?;
+    let top = mount_header(
+        parent,
+        viewport,
+        "详情",
+        actions.on_back,
+        Some((DELETE_ICON, actions.on_delete)),
+    )?;
+    let safe = viewport.content();
+    let area = safe.horizontal_inset(8)?;
+    let brand = label(
+        parent,
+        Rect::new(area.x, top + 36, area.w, 34),
+        "",
+        Color::PrimaryText,
+        Font::Medium24,
+        24,
+        2,
+    )?;
+    let account = label(
+        parent,
+        Rect::new(safe.x, top + 73, safe.w, 58),
+        "",
+        Color::SecondaryText,
+        Font::Small24,
+        22,
+        2,
+    )?;
+    let code = label(
+        parent,
+        Rect::new(area.x, top + 134, area.w, 45),
+        NO_CODE,
+        Color::PrimaryText,
+        Font::Demibold32,
+        30,
+        2,
+    )?;
+    let remaining = label(
+        parent,
+        Rect::new(area.x, top + 212, area.w, 30),
+        "",
+        Color::SecondaryText,
+        Font::Small24,
+        22,
+        2,
+    )?;
+    let message = label(
+        parent,
+        Rect::new(safe.x, top + 270, safe.w, 30),
+        "",
+        Color::Error,
+        Font::Small24,
+        22,
+        2,
+    )?;
+    let progress_area = Rect::new(area.x + 12, top + 192, area.w - 24, 6);
+    let bar = unsafe {
+        ProgressBar::new_with_options(
+            parent,
+            progress_area,
+            Color::PrimaryText.resolve(),
+            Color::Accent.resolve(),
+            Default::default(),
+        )
+    }?;
+    Some((
+        parent,
+        DetailLabels {
+            brand,
+            account,
+            code,
+            remaining,
+            message,
+            progress: DetailProgress::Aeris(bar),
+        },
+    ))
+}
+
+pub(super) fn mount_delete(
+    root: Obj,
+    viewport: Viewport,
+    actions: ScreenActions,
+) -> Option<(Obj, Slider)> {
+    let parent = mount_surface(root, viewport)?;
+    let options = HeaderOptions {
+        style: HeaderStyle::Left,
+        on_right: Some(actions.on_cancel_delete),
+        ..Default::default()
+    };
+    let header = unsafe { HeaderBar::new_for_viewport(parent, viewport, "", None, options) }?;
+    let safe = viewport.content();
+    let top = header.height();
+    label(
+        parent,
+        Rect::new(safe.x, top + 12, safe.w, 34),
+        "删除验证码？",
+        Color::PrimaryText,
+        Font::Medium24,
+        24,
+        2,
+    )?;
+    for (index, text) in ["仅删除手环副本", "AstroBox 保留", "下次同步可恢复"]
+        .into_iter()
+        .enumerate()
+    {
+        label(
+            parent,
+            Rect::new(safe.x, top + 54 + index as i32 * 28, safe.w, 28),
+            text,
+            Color::SecondaryText,
+            Font::Small24,
+            22,
+            2,
+        )?;
+    }
+    label(
+        parent,
+        Rect::new(safe.x, top + 141, safe.w, 30),
+        "向上滑动删除",
+        Color::Accent,
+        Font::Medium24,
+        22,
+        2,
+    )?;
+    let track_top = top + 180;
+    let slider_bounds = Rect::new(
+        safe.x,
+        track_top,
+        safe.w,
+        safe.bottom() - track_top - ROW_GAP,
+    );
+    let slider = unsafe {
+        Slider::create(
+            parent,
+            slider_bounds,
+            assets::STOP_FORE,
+            |_, _| core::ptr::null_mut(),
+            actions.on_delete_drag,
+        )
+    }?;
+    Some((parent, slider))
+}
+
+pub(super) fn mount_about(
+    parent: Obj,
+    scroll: Obj,
+    viewport: Viewport,
+    on_back: Callback,
+) -> Option<()> {
+    let safe = viewport.content();
+    let sections = [
+        ("BandTOTP", "本地验证码", 84),
+        ("支持格式", "otpauth\nGoogle / Aegis\n2FAS", 147),
+        ("本地保存", "密钥以明文\n保存在设备上\n不加密", 147),
+        ("删除范围", "仅删手环副本\nAstroBox 保留", 119),
+    ];
+    let mut top = 0;
+    for (title, body, height) in sections {
+        unsafe {
+            text_block::create(
+                scroll,
+                Rect::new(0, top, safe.w, height),
+                title,
+                body,
+                Default::default(),
+            )
+        }?;
+        top += height;
+    }
+    mount_header(parent, viewport, "关于", on_back, None)?;
+    unsafe { page_indicator::footer_background_in(parent, viewport) };
+    Some(())
+}
+
+pub(super) fn mount_row(
+    parent: Obj,
+    width: i32,
+    index: usize,
+    entry: &Entry,
+) -> Option<(Obj, Obj)> {
+    let top = index as i32 * (CARD_HEIGHT + ROW_GAP);
+    let card = unsafe { lv::card_in(parent, Rect::new(4, top, width, CARD_HEIGHT)) };
+    if card.is_null() {
+        return None;
+    }
+    let company = brand::lookup(entry.issuer.as_str());
+    let issuer = super::display_issuer(entry, company.mark);
+    let logo_inset = (LOGO_SIZE - LOGO_EDGE) / 2;
+    let logo = company
+        .logo_path
+        .map_or(core::ptr::null_mut(), |path| unsafe {
+            lv::image(card, path, CARD_INSET - logo_inset, 14 - logo_inset)
+        });
+    if logo.is_null() {
+        let initial = issuer
+            .chars()
+            .next()
+            .map_or(company.mark, |letter| &issuer[..letter.len_utf8()]);
+        label(
+            card,
+            Rect::new(CARD_INSET, 17, LOGO_EDGE, 27),
+            initial,
+            Color::SecondaryText,
+            Font::Medium24,
+            22,
+            2,
+        )?;
+    } else {
+        let scale = (LOGO_EDGE * 256 + LOGO_SIZE / 2) / LOGO_SIZE;
+        unsafe {
+            lvx_image_set_scale(logo, scale, scale);
+            lvx_object_clear_flag(logo, lv::CLICKABLE | lv::SCROLLABLE);
+        }
+    }
+    let issuer_x = CARD_INSET + LOGO_EDGE + 8;
+    label(
+        card,
+        Rect::new(issuer_x, 15, width - issuer_x - CARD_INSET, 28),
+        issuer,
+        Color::SecondaryText,
+        Font::Small24,
+        22,
+        1,
+    )?;
+    let code = label(
+        card,
+        Rect::new(CARD_INSET, 54, width - 2 * CARD_INSET, 38),
+        NO_CODE,
+        Color::PrimaryText,
+        Font::Medium28,
+        28,
+        1,
+    )?;
+    Some((card, code))
+}
+
+fn mount_header(
+    parent: Obj,
+    viewport: Viewport,
+    title: &str,
+    on_back: Callback,
+    action: Option<(&[u8], Callback)>,
+) -> Option<i32> {
+    let options = HeaderOptions {
+        style: HeaderStyle::Navigation,
+        ..Default::default()
+    };
+    let header = unsafe { HeaderBar::new_for_viewport(parent, viewport, title, None, options) }?;
+    let backdrop = unsafe {
+        lv::background(
+            header.root(),
+            viewport.bounds().w,
+            header.height(),
+            Color::Background.resolve(),
+            0,
+        )
+    };
+    if backdrop.is_null() {
+        return None;
+    }
+    unsafe {
+        lvx_object_clear_flag(backdrop, lv::CLICKABLE | lv::SCROLLABLE);
+        lvx_object_move_to_index(backdrop, 0);
+    }
+    lv::style(backdrop, lv::BG_OPA, 245);
+    let safe = viewport.content();
+    mount_icon_button(parent, assets::ICON_BACK, safe.x, 30, true, on_back)?;
+    if let Some((icon, on_action)) = action {
+        mount_icon_button(parent, icon, safe.right() - 68, 30, true, on_action)?;
+    }
+    Some(header.height())
+}
+
+fn label(
+    parent: Obj,
+    area: Rect,
+    text: &str,
+    color: Color,
+    font: Font,
+    size: i32,
+    align: u32,
+) -> Option<Obj> {
+    let label = unsafe {
+        lv::label(
+            parent,
+            b"\0",
+            area.x,
+            area.y,
+            area.w,
+            area.h,
+            color.resolve(),
+            font,
+        )
+    };
+    if label.is_null() {
+        return None;
+    }
+    lv::text_px(label, area.w, area.h, align, font, size);
+    lv::style(label, TEXT_ALIGN, align);
+    unsafe { lvx_label_set_long_mode(label, 1) };
+    set_label(label, text);
+    Some(label)
+}
