@@ -1,6 +1,6 @@
 [package]
 name = "bandtotp"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 
 [lib]
@@ -14,14 +14,14 @@ target-xiaomi-band-11-4-100-155 = ["device", "aeris-ui/band-11"]
 devbox = ["dep:aeris-ui", "aeris-ui/devbox"]
 
 [dependencies]
-aeris-ui = { git = "https://github.com/ClaralightDesign/Aeris-UI.git", rev = "2b5269a03aa585546207182fd1c1e24778570499", optional = true }
+aeris-ui = { git = "https://github.com/ClaralightDesign/Aeris-UI.git", rev = "c6e99171ca61b4fee4d9988d94250905b373e25b", optional = true }
 bandtotp-core = { path = "../../core" }
 heapless = "0.8"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-canopus-abi = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "f196b200823f47780c73ae48c4c62da8fe5311df", optional = true }
-canopus-runtime = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "f196b200823f47780c73ae48c4c62da8fe5311df", optional = true }
-canopus-target-private = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "f196b200823f47780c73ae48c4c62da8fe5311df", optional = true, default-features = false }
+canopus-abi = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true }
+canopus-runtime = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true }
+canopus-target-private = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true, default-features = false }
 
 [workspace]
 

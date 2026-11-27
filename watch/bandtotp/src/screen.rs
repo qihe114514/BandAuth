@@ -16,12 +16,13 @@ use bandtotp_core::{Entry, Vault, MAX_ENTRIES};
 use aeris_ui::devbox::bindings::{
     gallery_prefers_reduced_motion, lvx_image_set_scale, lvx_label_set_long_mode,
     lvx_label_set_text, lvx_object_align, lvx_object_clear_flag, lvx_object_delete,
-    lvx_object_set_size, lvx_set_hidden,
+    lvx_object_set_size, lvx_set_hidden, lvx_timer_create, lvx_timer_delete,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use canopus_target_private::{
     lvx_image_set_scale, lvx_label_set_long_mode, lvx_label_set_text, lvx_object_align,
     lvx_object_clear_flag, lvx_object_delete, lvx_object_set_size, lvx_set_hidden,
+    lvx_timer_create, lvx_timer_delete,
 };
 
 use crate::brand;
@@ -29,6 +30,11 @@ use crate::brand;
 const ROW_HEIGHT: i32 = 98;
 const ROW_GAP: i32 = 8;
 const LOGO_SIZE: i32 = 52;
+const REDMI_HEADER_HEIGHT: i32 = 108;
+const REDMI_TITLE_Y: i32 = 64;
+const REDMI_TITLE_SHIFT: i32 = 44;
+const HEADER_MOTION_MS: u32 = 300;
+const HEADER_MOTION_FRAME_MS: u32 = 16;
 const PAD_TOP: u32 = 16;
 const PAD_BOTTOM: u32 = 17;
 const BAR_TRACK: u32 = 0x29352F;
@@ -93,6 +99,8 @@ pub struct Screen {
     list: Obj,
     detail: Obj,
     about: Obj,
+    about_header: Obj,
+    about_title: Obj,
     delete_overlay: Obj,
     delete_open: bool,
     list_area: Rect,
@@ -333,7 +341,21 @@ impl Screen {
         {
             return None;
         }
-        mount_navigation(main, navigation, actions)?;
+        let (about_header, about_title) = if viewport == DisplayProfile::REDMI_WATCH.viewport {
+            mount_redmi_navigation(home, viewport, "卡片", INFO_ICON, false, actions.on_about)?;
+            let (header, title) = mount_redmi_navigation(
+                about,
+                viewport,
+                "关于",
+                assets::ICON_BACK,
+                true,
+                actions.on_back,
+            )?;
+            (header, title)
+        } else {
+            mount_navigation(main, navigation, actions)?;
+            (NULL, NULL)
+        };
         let screen = Self {
             root,
             main,
@@ -341,6 +363,8 @@ impl Screen {
             list: NULL,
             detail,
             about,
+            about_header,
+            about_title,
             delete_overlay,
             delete_open: false,
             list_area: scroll_area,
@@ -439,7 +463,11 @@ impl Screen {
         self.view = View::About;
         self.detail_index = None;
         self.show_current_page();
-        show_navigation(true);
+        if self.about_header.is_null() {
+            show_navigation(true);
+        } else {
+            animate_redmi_header(self.about_header, self.about_title, REDMI_TITLE_SHIFT);
+        }
     }
 
     pub fn back(&mut self) -> bool {
@@ -460,7 +488,11 @@ impl Screen {
         self.detail_index = None;
         self.cancel_delete();
         if leaving_about {
-            show_navigation(false);
+            if self.about_header.is_null() {
+                show_navigation(false);
+            } else {
+                reset_redmi_header(self.about_header, self.about_title);
+            }
         }
         true
     }
@@ -505,6 +537,7 @@ impl Screen {
 
     pub fn stop_animations() {
         header::stop_secondary();
+        stop_redmi_header_motion();
         unsafe { device::anim::stop() };
     }
 
@@ -618,7 +651,11 @@ impl NavigationLayout {
             x: safe.x,
             y,
             scale,
-            bottom: y + ((HEADER_HEIGHT as u32 * scale).div_ceil(256)) as i32,
+            bottom: if viewport == DisplayProfile::REDMI_WATCH.viewport {
+                REDMI_HEADER_HEIGHT
+            } else {
+                y + ((HEADER_HEIGHT as u32 * scale).div_ceil(256)) as i32
+            },
         }
     }
 }
@@ -664,8 +701,160 @@ fn mount_navigation(parent: Obj, layout: NavigationLayout, actions: ScreenAction
     Some(())
 }
 
+fn mount_redmi_navigation(
+    parent: Obj,
+    viewport: Viewport,
+    title: &str,
+    action_icon: &[u8],
+    action_left: bool,
+    on_action: Callback,
+) -> Option<(Obj, Obj)> {
+    let safe = viewport.content();
+    let bounds = viewport.bounds();
+    let options = HeaderOptions {
+        style: HeaderStyle::CenterSimple,
+        ..Default::default()
+    };
+    let header = unsafe { HeaderBar::new_for_viewport(parent, viewport, "", None, options) }?;
+    let title_width = safe.w - 148;
+    let title_label = unsafe {
+        lv::label(
+            parent,
+            b"\0",
+            (bounds.w - title_width) / 2,
+            REDMI_TITLE_Y,
+            title_width,
+            32,
+            Color::Accent.resolve(),
+            Font::Medium24,
+        )
+    };
+    if title_label.is_null() {
+        return None;
+    }
+    set_label(title_label, title);
+    lv::style(title_label, TEXT_ALIGN, 2);
+    mount_icon_button(
+        parent,
+        action_icon,
+        if action_left {
+            safe.x + 6
+        } else {
+            safe.right() - 74
+        },
+        safe.y + 6,
+        false,
+        on_action,
+    )?;
+    if header.height() != REDMI_HEADER_HEIGHT {
+        return None;
+    }
+    Some((header.root(), title_label))
+}
+
+#[derive(Clone, Copy)]
+struct HeaderMotion {
+    header: Obj,
+    title: Obj,
+    from: i32,
+    to: i32,
+    started_at: u32,
+    timer: Obj,
+}
+
+const EMPTY_HEADER_MOTION: HeaderMotion = HeaderMotion {
+    header: NULL,
+    title: NULL,
+    from: 0,
+    to: 0,
+    started_at: 0,
+    timer: NULL,
+};
+
+static mut REDMI_HEADER_MOTION: HeaderMotion = EMPTY_HEADER_MOTION;
+
+fn animate_redmi_header(header: Obj, title: Obj, target: i32) {
+    #[cfg(target_arch = "wasm32")]
+    if unsafe { gallery_prefers_reduced_motion() } {
+        apply_redmi_header_offset(header, title, target);
+        return;
+    }
+
+    let now = device::anim::now_ms();
+    let motion = unsafe { &mut *core::ptr::addr_of_mut!(REDMI_HEADER_MOTION) };
+    let current = if motion.timer.is_null() {
+        motion.to
+    } else {
+        sample_header_motion(motion, now)
+    };
+    if !motion.timer.is_null() {
+        unsafe { lvx_timer_delete(motion.timer) };
+    }
+    motion.header = header;
+    motion.title = title;
+    motion.from = current;
+    motion.to = target;
+    motion.started_at = now;
+    apply_redmi_header_offset(header, title, current);
+    motion.timer =
+        unsafe { lvx_timer_create(tick_redmi_header_motion, HEADER_MOTION_FRAME_MS, NULL) };
+    if motion.timer.is_null() {
+        apply_redmi_header_offset(header, title, target);
+    }
+}
+
+fn reset_redmi_header(header: Obj, title: Obj) {
+    let motion = unsafe { &mut *core::ptr::addr_of_mut!(REDMI_HEADER_MOTION) };
+    if !motion.timer.is_null() {
+        unsafe { lvx_timer_delete(motion.timer) };
+    }
+    *motion = EMPTY_HEADER_MOTION;
+    apply_redmi_header_offset(header, title, 0);
+}
+
+fn stop_redmi_header_motion() {
+    let motion = unsafe { &mut *core::ptr::addr_of_mut!(REDMI_HEADER_MOTION) };
+    if !motion.timer.is_null() {
+        unsafe { lvx_timer_delete(motion.timer) };
+    }
+    *motion = EMPTY_HEADER_MOTION;
+}
+
+extern "C" fn tick_redmi_header_motion(_timer: Obj) {
+    let motion = unsafe { &mut *core::ptr::addr_of_mut!(REDMI_HEADER_MOTION) };
+    if motion.timer.is_null() {
+        return;
+    }
+    let now = device::anim::now_ms();
+    let elapsed = now.wrapping_sub(motion.started_at);
+    if elapsed >= HEADER_MOTION_MS {
+        apply_redmi_header_offset(motion.header, motion.title, motion.to);
+        unsafe { lvx_timer_delete(motion.timer) };
+        motion.timer = NULL;
+    } else {
+        let progress = elapsed as i32 * 1000 / HEADER_MOTION_MS as i32;
+        let eased = 1000 - (1000 - progress) * (1000 - progress) / 1000;
+        let offset = motion.from + (motion.to - motion.from) * eased / 1000;
+        apply_redmi_header_offset(motion.header, motion.title, offset);
+    }
+}
+
+fn sample_header_motion(motion: &HeaderMotion, now: u32) -> i32 {
+    let elapsed = now.wrapping_sub(motion.started_at).min(HEADER_MOTION_MS);
+    let progress = elapsed as i32 * 1000 / HEADER_MOTION_MS as i32;
+    let eased = 1000 - (1000 - progress) * (1000 - progress) / 1000;
+    motion.from + (motion.to - motion.from) * eased / 1000
+}
+
+fn apply_redmi_header_offset(header: Obj, title: Obj, offset: i32) {
+    lv::style(header, lv::TRANSLATE_X, offset as u32);
+    lv::style(title, lv::TRANSLATE_X, offset as u32);
+}
+
 fn show_navigation(about: bool) {
-    header::show_secondary(about);
+    if device::display_profile().viewport != DisplayProfile::REDMI_WATCH.viewport {
+        header::show_secondary(about);
+    }
     #[cfg(target_arch = "wasm32")]
     if unsafe { gallery_prefers_reduced_motion() } {
         header::settle_secondary();
@@ -684,12 +873,18 @@ fn mount_page(
     let safe = viewport.content();
     let capsule = viewport == DisplayProfile::BAND_11.viewport;
     let options = HeaderOptions {
-        style: HeaderStyle::Navigation,
+        style: if viewport == DisplayProfile::REDMI_WATCH.viewport {
+            HeaderStyle::CenterSimple
+        } else {
+            HeaderStyle::Navigation
+        },
         on_left: Some(on_back),
         ..Default::default()
     };
     let header = unsafe {
-        if action.is_some() && !capsule {
+        if viewport == DisplayProfile::REDMI_WATCH.viewport {
+            HeaderBar::new_for_viewport(surface, viewport, "", None, options)
+        } else if action.is_some() && !capsule {
             HeaderBar::new_in(
                 surface,
                 Rect::new(safe.x, safe.y, safe.w - 78, safe.h),
@@ -701,16 +896,48 @@ fn mount_page(
             HeaderBar::new_for_viewport(surface, viewport, title, None, options)
         }
     }?;
+    if viewport == DisplayProfile::REDMI_WATCH.viewport {
+        let bounds = viewport.bounds();
+        let title_width = safe.w - 148;
+        let title_label = unsafe {
+            lv::label(
+                surface,
+                b"\0",
+                (bounds.w - title_width) / 2,
+                REDMI_TITLE_Y,
+                title_width,
+                32,
+                Color::Accent.resolve(),
+                Font::Medium24,
+            )
+        };
+        if title_label.is_null() {
+            return None;
+        }
+        set_label(title_label, title);
+        lv::style(title_label, TEXT_ALIGN, 2);
+    }
     if capsule && capsule_back {
         mount_icon_button(surface, assets::ICON_BACK, safe.x, 26, true, on_back)?;
+    } else if viewport == DisplayProfile::REDMI_WATCH.viewport && capsule_back {
+        mount_icon_button(
+            surface,
+            assets::ICON_BACK,
+            safe.x + 6,
+            safe.y + 6,
+            false,
+            on_back,
+        )?;
     }
     if let Some((glyph, callback)) = action {
-        let (x, y) = if capsule {
-            (safe.right() - 68, 26)
+        let (x, y, compact) = if viewport == DisplayProfile::REDMI_WATCH.viewport {
+            (safe.right() - 74, safe.y + 6, false)
+        } else if capsule {
+            (safe.right() - 68, 26, true)
         } else {
-            (safe.right() - 74, safe.y + 6)
+            (safe.right() - 74, safe.y + 6, false)
         };
-        mount_icon_button(surface, glyph, x, y, capsule, callback)?;
+        mount_icon_button(surface, glyph, x, y, compact, callback)?;
     }
     Some((surface, safe.y.max(header.height())))
 }
