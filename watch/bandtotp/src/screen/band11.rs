@@ -4,8 +4,8 @@ use super::{
     assets, brand, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_align,
     lvx_object_clear_flag, lvx_object_move_to_index, mount_surface, page_indicator, set_label,
     Callback, Color, DetailLabels, DetailProgress, Entry, Font, HeaderBar, HeaderOptions,
-    HeaderStyle, Obj, Rect, ScreenActions, Slider, Viewport, DELETE_ICON, INFO_ICON, LOGO_SIZE,
-    NO_CODE, ROW_GAP, TEXT_ALIGN,
+    HeaderStyle, Obj, Rect, ScreenActions, Slider, Viewport, DELETE_ICON, HEADER_HEIGHT,
+    HEADER_WIDTH, INFO_ICON, LOGO_SIZE, NO_CODE, ROW_GAP, TEXT_ALIGN,
 };
 
 const CARD_HEIGHT: i32 = 106;
@@ -13,6 +13,8 @@ const CARD_INSET: i32 = 16;
 const LOGO_EDGE: i32 = 30;
 const EDGE_MARGIN: i32 = 4;
 const ACTION_ICON_SIZE: i32 = 40;
+const IMAGE_RECOLOR: u32 = 69;
+const IMAGE_RECOLOR_OPA: u32 = 70;
 
 fn edge_slot(viewport: Viewport) -> Rect {
     let bounds = viewport.bounds();
@@ -324,24 +326,23 @@ fn mount_header(
         ..Default::default()
     };
     let header = unsafe { HeaderBar::new_for_viewport(parent, viewport, title, None, options) }?;
-    let backdrop = unsafe {
-        lv::background(
-            header.root(),
-            viewport.bounds().w,
-            header.height(),
-            Color::Background.resolve(),
-            0,
-        )
-    };
-    if backdrop.is_null() {
+    let shade = unsafe { lv::image(header.root(), assets::HEADER_BACKGROUND, 0, 0) };
+    if shade.is_null() {
         return None;
     }
+    lv::style(shade, IMAGE_RECOLOR, Color::Background.resolve());
+    lv::style(shade, IMAGE_RECOLOR_OPA, 255);
+    lv::style(shade, lv::TRANSFORM_PIVOT_X, 0);
+    lv::style(shade, lv::TRANSFORM_PIVOT_Y, 0);
+    let source_width = HEADER_WIDTH / 2;
+    let scale_x = (viewport.bounds().w * 256 + source_width - 1) / source_width;
+    let scale_y = (header.height() * 256 + HEADER_HEIGHT - 1) / HEADER_HEIGHT;
     unsafe {
+        lvx_image_set_scale(shade, scale_x, scale_y);
+        lvx_object_clear_flag(shade, lv::CLICKABLE | lv::SCROLLABLE);
+        lvx_object_move_to_index(shade, 0);
         lvx_object_align(header.root(), 1, 0, header_y);
-        lvx_object_clear_flag(backdrop, lv::CLICKABLE | lv::SCROLLABLE);
-        lvx_object_move_to_index(backdrop, 0);
     }
-    lv::style(backdrop, lv::BG_OPA, 245);
     Some(header_y + header.height())
 }
 
