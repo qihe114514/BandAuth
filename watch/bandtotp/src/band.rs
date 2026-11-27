@@ -238,6 +238,7 @@ extern "C" fn create(page: *mut firmware_page_descriptor, parent: Obj, _data: Ob
                 on_back: close,
                 on_select: open_entry,
                 on_about: open_about,
+                on_build_info: open_build_info,
                 on_delete: request_delete,
                 on_delete_drag: delete_drag,
                 on_cancel_delete: cancel_delete,
@@ -337,6 +338,14 @@ extern "C" fn open_about(_event: Obj) {
     let _ = with_state(|state| {
         if let Some(screen) = &mut state.screen {
             screen.open_about();
+        }
+    });
+}
+
+extern "C" fn open_build_info(_event: Obj) {
+    let _ = with_state(|state| {
+        if let Some(screen) = &mut state.screen {
+            screen.open_build_info();
         }
     });
 }

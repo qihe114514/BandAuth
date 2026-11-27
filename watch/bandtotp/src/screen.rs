@@ -14,19 +14,19 @@ use aeris_ui::{
 use bandtotp_core::{Entry, Vault, MAX_ENTRIES};
 
 mod band11;
+mod info;
 
 #[cfg(target_arch = "wasm32")]
 use aeris_ui::devbox::bindings::{
-    gallery_prefers_reduced_motion, lvx_image_set_scale, lvx_label_set_long_mode,
-    lvx_label_set_text, lvx_object_align, lvx_object_clear_flag, lvx_object_delete,
-    lvx_object_move_to_index, lvx_object_set_size, lvx_set_hidden, lvx_timer_create,
-    lvx_timer_delete,
+    lvx_image_set_scale, lvx_label_set_long_mode, lvx_label_set_text, lvx_object_align,
+    lvx_object_clear_flag, lvx_object_delete, lvx_object_move_to_index, lvx_object_set_size,
+    lvx_set_hidden,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use canopus_target_private::{
     lvx_image_set_scale, lvx_label_set_long_mode, lvx_label_set_text, lvx_object_align,
     lvx_object_clear_flag, lvx_object_delete, lvx_object_move_to_index, lvx_object_set_size,
-    lvx_set_hidden, lvx_timer_create, lvx_timer_delete,
+    lvx_set_hidden,
 };
 
 use crate::brand;
@@ -37,9 +37,6 @@ const LIST_BOTTOM_PADDING: u32 = 18;
 const LOGO_SIZE: i32 = 52;
 const REDMI_HEADER_HEIGHT: i32 = 108;
 const REDMI_TITLE_Y: i32 = 64;
-const REDMI_TITLE_SHIFT: i32 = 44;
-const HEADER_MOTION_MS: u32 = 300;
-const HEADER_MOTION_FRAME_MS: u32 = 16;
 const PAD_TOP: u32 = 16;
 const PAD_BOTTOM: u32 = 17;
 const BAR_TRACK: u32 = 0x29352F;
@@ -53,12 +50,14 @@ type Callback = extern "C" fn(Obj);
 
 pub(crate) const INFO_ICON: &[u8] = b"info.bin\0";
 pub(crate) const DELETE_ICON: &[u8] = b"trash-2.bin\0";
+pub(crate) const APP_MARK: &[u8] = b"bandtotp-mark.bin\0";
 
 #[derive(Clone, Copy)]
 pub struct ScreenActions {
     pub on_back: Callback,
     pub on_select: Callback,
     pub on_about: Callback,
+    pub on_build_info: Callback,
     pub on_delete: Callback,
     pub on_delete_drag: Callback,
     pub on_cancel_delete: Callback,
@@ -69,6 +68,7 @@ enum View {
     List,
     Detail,
     About,
+    BuildInfo,
 }
 
 #[derive(Clone, Copy)]
@@ -104,8 +104,7 @@ pub struct Screen {
     list: Obj,
     detail: Obj,
     about: Obj,
-    about_header: Obj,
-    about_title: Obj,
+    build_info: Obj,
     delete_overlay: Obj,
     delete_open: bool,
     list_area: Rect,
@@ -176,10 +175,10 @@ impl Screen {
         let safe = viewport.content();
         let main = mount_surface(root, viewport)?;
         let home = mount_surface(main, viewport)?;
-        let about = mount_surface(main, viewport)?;
+        let about = info::mount_about(root, viewport, actions.on_back, actions.on_build_info)?;
+        let build_info = info::mount_build_info(root, viewport, actions.on_back)?;
         let band11 = viewport == DisplayProfile::BAND_11.viewport;
         let navigation = NavigationLayout::new(viewport);
-        let scroll_area = Rect::new(safe.x, 0, safe.w, safe.bottom());
         let list_area = viewport.vertical_content();
         let safe_bottom_inset = (list_area.bottom() - safe.bottom()) as u32;
         let footer_inset = FooterLayout::new(viewport).content_inset as u32;
@@ -205,19 +204,6 @@ impl Screen {
             (detail, labels, delete_overlay, slider)
         };
 
-        let about_scroll = if band11 {
-            mount_list(about, list_area, list_inset, list_bottom_padding)
-        } else {
-            mount_list(about, scroll_area, list_inset, LIST_BOTTOM_PADDING)
-        };
-        if about_scroll.is_null() {
-            return None;
-        }
-        if band11 {
-            band11::mount_about(about, about_scroll, viewport, actions.on_back)?;
-        } else {
-            mount_about(about_scroll, safe.w - 8)?;
-        }
         let notice = unsafe {
             lv::label(
                 home,
@@ -233,23 +219,12 @@ impl Screen {
         if notice.is_null() {
             return None;
         }
-        let (about_header, about_title) = if band11 {
-            (NULL, NULL)
-        } else if viewport == DisplayProfile::REDMI_WATCH.viewport {
-            mount_redmi_navigation(home, viewport, "卡片", INFO_ICON, false, actions.on_about)?;
-            mount_redmi_navigation(
-                about,
-                viewport,
-                "关于",
-                assets::ICON_BACK,
-                true,
-                actions.on_back,
-            )?
-        } else {
-            mount_navigation(main, navigation, actions)?;
-            (NULL, NULL)
-        };
         if !band11 {
+            if viewport == DisplayProfile::REDMI_WATCH.viewport {
+                mount_redmi_navigation(home, viewport, actions.on_about)?;
+            } else {
+                mount_navigation(main, navigation, actions)?;
+            }
             unsafe { page_indicator::footer_background_in(home, viewport) };
         }
         let screen = Self {
@@ -259,8 +234,7 @@ impl Screen {
             list: NULL,
             detail,
             about,
-            about_header,
-            about_title,
+            build_info,
             delete_overlay,
             delete_open: false,
             list_area,
@@ -567,19 +541,21 @@ impl Screen {
         self.view = View::About;
         self.detail_index = None;
         self.show_current_page();
-        if self.band11 {
-            return;
-        }
-        if self.about_header.is_null() {
-            show_navigation(true);
-        } else {
-            animate_redmi_header(self.about_header, self.about_title, REDMI_TITLE_SHIFT);
+    }
+
+    pub fn open_build_info(&mut self) {
+        if self.view == View::About {
+            self.view = View::BuildInfo;
+            self.show_current_page();
         }
     }
 
     pub fn back(&mut self) -> bool {
         if self.delete_open {
             self.cancel_delete();
+            true
+        } else if self.view == View::BuildInfo {
+            self.open_about();
             true
         } else {
             self.show_list()
@@ -590,17 +566,9 @@ impl Screen {
         if self.view == View::List {
             return false;
         }
-        let leaving_about = self.view == View::About;
         self.view = View::List;
         self.detail_index = None;
         self.cancel_delete();
-        if leaving_about && !self.band11 {
-            if self.about_header.is_null() {
-                show_navigation(false);
-            } else {
-                reset_redmi_header(self.about_header, self.about_title);
-            }
-        }
         true
     }
 
@@ -644,22 +612,25 @@ impl Screen {
 
     pub fn stop_animations() {
         header::stop_secondary();
-        stop_redmi_header_motion();
         unsafe { device::anim::stop() };
     }
 
     fn show_current_page(&self) {
         let current = match self.view {
-            View::List | View::About => self.main,
+            View::List => self.main,
             View::Detail if self.delete_open => self.delete_overlay,
             View::Detail => self.detail,
+            View::About => self.about,
+            View::BuildInfo => self.build_info,
         };
-        for page in [self.main, self.detail, self.delete_overlay] {
+        for page in [
+            self.main,
+            self.detail,
+            self.delete_overlay,
+            self.about,
+            self.build_info,
+        ] {
             unsafe { lvx_set_hidden(page, u32::from(page != current)) };
-        }
-        unsafe {
-            lvx_set_hidden(self.home, u32::from(self.view != View::List));
-            lvx_set_hidden(self.about, u32::from(self.view != View::About));
         }
     }
 
@@ -681,8 +652,13 @@ impl Screen {
         if list.is_null() {
             return false;
         }
-        let below_footer = if self.band11 { 0 } else { -2 };
-        unsafe { lvx_object_move_to_index(list, below_footer) };
+        let list_layer = if self.band11 || device::display_profile() == DisplayProfile::REDMI_WATCH
+        {
+            0
+        } else {
+            -2
+        };
+        unsafe { lvx_object_move_to_index(list, list_layer) };
         let width = self.list_area.w - 8;
         let compact = width < 240;
         let (logo_x, text_gap, end_inset) = if compact { (4, 4, 4) } else { (20, 16, 12) };
@@ -809,14 +785,7 @@ fn mount_navigation(parent: Obj, layout: NavigationLayout, actions: ScreenAction
     Some(())
 }
 
-fn mount_redmi_navigation(
-    parent: Obj,
-    viewport: Viewport,
-    title: &str,
-    action_icon: &[u8],
-    action_left: bool,
-    on_action: Callback,
-) -> Option<(Obj, Obj)> {
+fn mount_redmi_navigation(parent: Obj, viewport: Viewport, on_action: Callback) -> Option<()> {
     let safe = viewport.content();
     let bounds = viewport.bounds();
     let options = HeaderOptions {
@@ -840,132 +809,13 @@ fn mount_redmi_navigation(
     if title_label.is_null() {
         return None;
     }
-    set_label(title_label, title);
+    set_label(title_label, "卡片");
     lv::style(title_label, TEXT_ALIGN, 2);
-    mount_icon_button(
-        parent,
-        action_icon,
-        if action_left {
-            safe.x + 6
-        } else {
-            safe.right() - 74
-        },
-        safe.y + 6,
-        on_action,
-    )?;
+    mount_icon_button(parent, INFO_ICON, safe.right() - 74, safe.y + 6, on_action)?;
     if header.height() != REDMI_HEADER_HEIGHT {
         return None;
     }
-    Some((header.root(), title_label))
-}
-
-#[derive(Clone, Copy)]
-struct HeaderMotion {
-    header: Obj,
-    title: Obj,
-    from: i32,
-    to: i32,
-    started_at: u32,
-    timer: Obj,
-}
-
-const EMPTY_HEADER_MOTION: HeaderMotion = HeaderMotion {
-    header: NULL,
-    title: NULL,
-    from: 0,
-    to: 0,
-    started_at: 0,
-    timer: NULL,
-};
-
-static mut REDMI_HEADER_MOTION: HeaderMotion = EMPTY_HEADER_MOTION;
-
-fn animate_redmi_header(header: Obj, title: Obj, target: i32) {
-    #[cfg(target_arch = "wasm32")]
-    if unsafe { gallery_prefers_reduced_motion() } {
-        apply_redmi_header_offset(header, title, target);
-        return;
-    }
-
-    let now = device::anim::now_ms();
-    let motion = unsafe { &mut *core::ptr::addr_of_mut!(REDMI_HEADER_MOTION) };
-    let current = if motion.timer.is_null() {
-        motion.to
-    } else {
-        sample_header_motion(motion, now)
-    };
-    if !motion.timer.is_null() {
-        unsafe { lvx_timer_delete(motion.timer) };
-    }
-    motion.header = header;
-    motion.title = title;
-    motion.from = current;
-    motion.to = target;
-    motion.started_at = now;
-    apply_redmi_header_offset(header, title, current);
-    motion.timer =
-        unsafe { lvx_timer_create(tick_redmi_header_motion, HEADER_MOTION_FRAME_MS, NULL) };
-    if motion.timer.is_null() {
-        apply_redmi_header_offset(header, title, target);
-    }
-}
-
-fn reset_redmi_header(header: Obj, title: Obj) {
-    let motion = unsafe { &mut *core::ptr::addr_of_mut!(REDMI_HEADER_MOTION) };
-    if !motion.timer.is_null() {
-        unsafe { lvx_timer_delete(motion.timer) };
-    }
-    *motion = EMPTY_HEADER_MOTION;
-    apply_redmi_header_offset(header, title, 0);
-}
-
-fn stop_redmi_header_motion() {
-    let motion = unsafe { &mut *core::ptr::addr_of_mut!(REDMI_HEADER_MOTION) };
-    if !motion.timer.is_null() {
-        unsafe { lvx_timer_delete(motion.timer) };
-    }
-    *motion = EMPTY_HEADER_MOTION;
-}
-
-extern "C" fn tick_redmi_header_motion(_timer: Obj) {
-    let motion = unsafe { &mut *core::ptr::addr_of_mut!(REDMI_HEADER_MOTION) };
-    if motion.timer.is_null() {
-        return;
-    }
-    let now = device::anim::now_ms();
-    let elapsed = now.wrapping_sub(motion.started_at);
-    if elapsed >= HEADER_MOTION_MS {
-        apply_redmi_header_offset(motion.header, motion.title, motion.to);
-        unsafe { lvx_timer_delete(motion.timer) };
-        motion.timer = NULL;
-    } else {
-        let progress = elapsed as i32 * 1000 / HEADER_MOTION_MS as i32;
-        let eased = 1000 - (1000 - progress) * (1000 - progress) / 1000;
-        let offset = motion.from + (motion.to - motion.from) * eased / 1000;
-        apply_redmi_header_offset(motion.header, motion.title, offset);
-    }
-}
-
-fn sample_header_motion(motion: &HeaderMotion, now: u32) -> i32 {
-    let elapsed = now.wrapping_sub(motion.started_at).min(HEADER_MOTION_MS);
-    let progress = elapsed as i32 * 1000 / HEADER_MOTION_MS as i32;
-    let eased = 1000 - (1000 - progress) * (1000 - progress) / 1000;
-    motion.from + (motion.to - motion.from) * eased / 1000
-}
-
-fn apply_redmi_header_offset(header: Obj, title: Obj, offset: i32) {
-    lv::style(header, lv::TRANSLATE_X, offset as u32);
-    lv::style(title, lv::TRANSLATE_X, offset as u32);
-}
-
-fn show_navigation(about: bool) {
-    if device::display_profile().viewport != DisplayProfile::REDMI_WATCH.viewport {
-        header::show_secondary(about);
-    }
-    #[cfg(target_arch = "wasm32")]
-    if unsafe { gallery_prefers_reduced_motion() } {
-        header::settle_secondary();
-    }
+    Some(())
 }
 
 fn mount_page(
@@ -1046,73 +896,6 @@ fn mount_list(parent: Obj, area: Rect, top: i32, bottom_padding: u32) -> Obj {
     lv::style(list, PAD_TOP, top as u32);
     lv::style(list, PAD_BOTTOM, bottom_padding);
     list
-}
-
-fn mount_about(parent: Obj, width: i32) -> Option<()> {
-    let compact = width < 240;
-    let height = 116;
-    let inset = if compact { 10 } else { 24 };
-    let text_width = width - inset * 2;
-    for (index, (title, wide_text, compact_text)) in [
-        ("BandTOTP", "本地 TOTP 验证码", "本地验证码"),
-        (
-            "支持格式",
-            "otpauth · Google · Aegis · 2FAS",
-            "otpauth / 2FAS\nGoogle / Aegis",
-        ),
-        (
-            "本地保存",
-            "密钥以明文保存在设备，不加密",
-            "设备上的密钥\n以明文保存",
-        ),
-        (
-            "删除范围",
-            "仅删手环副本；AstroBox 保留",
-            "仅删手环副本\nAstroBox 保留",
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let card = unsafe {
-            lv::card_in(
-                parent,
-                Rect::new(4, index as i32 * (height + ROW_GAP), width, height),
-            )
-        };
-        if card.is_null() {
-            return None;
-        }
-        unsafe { lvx_object_clear_flag(card, lv::CLICKABLE) };
-        let heading = row_label(
-            card,
-            Rect::new(inset, 14, text_width, 30),
-            title,
-            WHITE,
-            Font::Medium24,
-        );
-        let font = Font::Small24;
-        let description_height = height - 50;
-        let description = unsafe {
-            lv::label(
-                card,
-                b"\0",
-                inset,
-                45,
-                text_width,
-                description_height,
-                MUTED,
-                font,
-            )
-        };
-        if heading.is_null() || description.is_null() {
-            return None;
-        }
-        set_label(description, if compact { compact_text } else { wide_text });
-        lv::style(description, TEXT_ALIGN, 1);
-        lv::text_px(description, text_width, description_height, 1, font, 22);
-    }
-    Some(())
 }
 
 fn row_label(parent: Obj, area: Rect, text: &str, color: u32, font: Font) -> Obj {

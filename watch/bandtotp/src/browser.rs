@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     brand,
-    screen::{Screen, ScreenActions, DELETE_ICON, INFO_ICON},
+    screen::{Screen, ScreenActions, APP_MARK, DELETE_ICON, INFO_ICON},
 };
 
 const TICK_MS: u32 = 250;
@@ -31,6 +31,10 @@ pub fn start(root: Obj) -> bool {
     }
     if !brand::for_each_devbox_logo(register_bitmap)
         || !register_bitmap(
+            &APP_MARK[..APP_MARK.len() - 1],
+            include_bytes!("../assets/bandtotp-mark.bin"),
+        )
+        || !register_bitmap(
             &INFO_ICON[..INFO_ICON.len() - 1],
             include_bytes!("../assets/info.bin"),
         )
@@ -50,6 +54,7 @@ pub fn start(root: Obj) -> bool {
             on_back,
             on_select,
             on_about,
+            on_build_info,
             on_delete,
             on_delete_drag,
             on_cancel_delete,
@@ -113,6 +118,14 @@ extern "C" fn on_about(_event: Obj) {
     PREVIEW.with(|preview| {
         if let Some(preview) = preview.borrow_mut().as_mut() {
             preview.screen.open_about();
+        }
+    });
+}
+
+extern "C" fn on_build_info(_event: Obj) {
+    PREVIEW.with(|preview| {
+        if let Some(preview) = preview.borrow_mut().as_mut() {
+            preview.screen.open_build_info();
         }
     });
 }

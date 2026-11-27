@@ -1,6 +1,6 @@
 [package]
 name = "bandtotp"
-version = "0.1.2"
+version = "0.1.4"
 edition = "2021"
 
 [lib]
@@ -17,6 +17,9 @@ devbox = ["dep:aeris-ui", "aeris-ui/devbox"]
 aeris-ui = { git = "https://github.com/ClaralightDesign/Aeris-UI.git", rev = "c6e99171ca61b4fee4d9988d94250905b373e25b", optional = true }
 bandtotp-core = { path = "../../core" }
 heapless = "0.8"
+
+[build-dependencies]
+toml = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 canopus-abi = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true }

@@ -1,4 +1,4 @@
-use aeris_ui::device::{anim, font, progress_bar::ProgressBar, round_button, text_block};
+use aeris_ui::device::{anim, font, progress_bar::ProgressBar, round_button};
 
 use super::{
     assets, brand, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_align,
@@ -194,50 +194,6 @@ pub(super) fn mount_delete(
         )
     }?;
     Some((parent, slider))
-}
-
-pub(super) fn mount_about(
-    parent: Obj,
-    scroll: Obj,
-    viewport: Viewport,
-    on_back: Callback,
-) -> Option<()> {
-    let safe = viewport.content();
-    let sections = [
-        ("BandTOTP", "本地验证码", 84),
-        ("支持格式", "otpauth\nGoogle / Aegis\n2FAS", 147),
-        ("本地保存", "密钥以明文\n保存在设备上\n不加密", 147),
-        ("删除范围", "仅删手环副本\nAstroBox 保留", 119),
-    ];
-    let mut top = 0;
-    for (title, body, height) in sections {
-        unsafe {
-            text_block::create(
-                scroll,
-                Rect::new(0, top, safe.w, height),
-                title,
-                body,
-                Default::default(),
-            )
-        }?;
-        top += height;
-    }
-    mount_header(parent, viewport, "关于")?;
-    unsafe {
-        page_indicator::footer_background_in(parent, viewport);
-        round_button::create(
-            parent,
-            edge_slot(viewport),
-            round_button::Icon::Back,
-            round_button::Options {
-                position: round_button::Position::Bottom,
-                ..Default::default()
-            },
-            Some(on_back),
-            0,
-        )?;
-    }
-    Some(())
 }
 
 pub(super) fn mount_row(
