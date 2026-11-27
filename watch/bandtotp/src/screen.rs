@@ -184,6 +184,11 @@ impl Screen {
         let safe_bottom_inset = (list_area.bottom() - safe.bottom()) as u32;
         let footer_inset = FooterLayout::new(viewport).content_inset as u32;
         let list_bottom_padding = (safe_bottom_inset + LIST_BOTTOM_PADDING).max(footer_inset);
+        let home_bottom_padding = if band11 {
+            list_bottom_padding.max(band11::list_footer_inset(viewport)?)
+        } else {
+            list_bottom_padding
+        };
         let list_inset = ROW_GAP
             + if band11 {
                 band11::mount_home_header(home, viewport, actions)?
@@ -244,7 +249,9 @@ impl Screen {
             mount_navigation(main, navigation, actions)?;
             (NULL, NULL)
         };
-        unsafe { page_indicator::footer_background_in(home, viewport) };
+        if !band11 {
+            unsafe { page_indicator::footer_background_in(home, viewport) };
+        }
         let screen = Self {
             root,
             main,
@@ -258,7 +265,7 @@ impl Screen {
             delete_open: false,
             list_area,
             list_inset,
-            list_bottom_padding,
+            list_bottom_padding: home_bottom_padding,
             band11,
             row_codes: [RowCode::EMPTY; MAX_ENTRIES],
             notice,
@@ -844,7 +851,6 @@ fn mount_redmi_navigation(
             safe.right() - 74
         },
         safe.y + 6,
-        false,
         on_action,
     )?;
     if header.height() != REDMI_HEADER_HEIGHT {
@@ -1018,46 +1024,18 @@ fn mount_page(
         lv::style(title_label, TEXT_ALIGN, 2);
     }
     if viewport == DisplayProfile::REDMI_WATCH.viewport && capsule_back {
-        mount_icon_button(
-            surface,
-            assets::ICON_BACK,
-            safe.x + 6,
-            safe.y + 6,
-            false,
-            on_back,
-        )?;
+        mount_icon_button(surface, assets::ICON_BACK, safe.x + 6, safe.y + 6, on_back)?;
     }
     if let Some((glyph, callback)) = action {
-        mount_icon_button(
-            surface,
-            glyph,
-            safe.right() - 74,
-            safe.y + 6,
-            false,
-            callback,
-        )?;
+        mount_icon_button(surface, glyph, safe.right() - 74, safe.y + 6, callback)?;
     }
     Some((surface, safe.y.max(header.height())))
 }
 
-fn mount_icon_button(
-    parent: Obj,
-    glyph: &[u8],
-    x: i32,
-    y: i32,
-    compact: bool,
-    callback: Callback,
-) -> Option<()> {
+fn mount_icon_button(parent: Obj, glyph: &[u8], x: i32, y: i32, callback: Callback) -> Option<()> {
     let button = unsafe { lv::header_button(parent, assets::BUTTON_BLACK, glyph, x, y) };
     if button.root.is_null() || button.icon.is_null() {
         return None;
-    }
-    if compact {
-        let scale = (48 * 256 + 34) / 68;
-        unsafe {
-            lvx_image_set_scale(button.root, scale, scale);
-            lvx_image_set_scale(button.icon, scale, scale);
-        }
     }
     lv::bind(button.root, callback, 0);
     Some(())

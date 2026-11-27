@@ -1,8 +1,8 @@
-use aeris_ui::device::{progress_bar::ProgressBar, text_block};
+use aeris_ui::device::{anim, font, progress_bar::ProgressBar, round_button, text_block};
 
 use super::{
-    assets, brand, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_clear_flag,
-    lvx_object_move_to_index, mount_icon_button, mount_surface, page_indicator, set_label,
+    assets, brand, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_align,
+    lvx_object_clear_flag, lvx_object_move_to_index, mount_surface, page_indicator, set_label,
     Callback, Color, DetailLabels, DetailProgress, Entry, Font, HeaderBar, HeaderOptions,
     HeaderStyle, Obj, Rect, ScreenActions, Slider, Viewport, DELETE_ICON, INFO_ICON, LOGO_SIZE,
     NO_CODE, ROW_GAP, TEXT_ALIGN,
@@ -11,19 +11,38 @@ use super::{
 const CARD_HEIGHT: i32 = 106;
 const CARD_INSET: i32 = 16;
 const LOGO_EDGE: i32 = 30;
+const EDGE_MARGIN: i32 = 4;
+const ACTION_ICON_SIZE: i32 = 40;
+
+fn edge_slot(viewport: Viewport) -> Rect {
+    let bounds = viewport.bounds();
+    Rect::new(0, EDGE_MARGIN, bounds.w, bounds.h - EDGE_MARGIN * 2)
+}
+
+pub(super) fn list_footer_inset(viewport: Viewport) -> Option<u32> {
+    let options = round_button::Options {
+        position: round_button::Position::Bottom,
+        ..Default::default()
+    };
+    let button = options.bounds(edge_slot(viewport))?;
+    Some((viewport.bounds().bottom() - button.y + ROW_GAP) as u32)
+}
 
 pub(super) fn mount_home_header(
     parent: Obj,
     viewport: Viewport,
     actions: ScreenActions,
 ) -> Option<i32> {
-    mount_header(
+    let top = mount_header(parent, viewport, "验证码", actions.on_back)?;
+    unsafe { page_indicator::footer_background_in(parent, viewport) };
+    mount_footer_action(
         parent,
         viewport,
-        "验证码",
-        actions.on_back,
-        Some((INFO_ICON, actions.on_about)),
-    )
+        INFO_ICON,
+        round_button::Status::Primary,
+        actions.on_about,
+    )?;
+    Some(top)
 }
 
 pub(super) fn mount_detail(
@@ -32,18 +51,12 @@ pub(super) fn mount_detail(
     actions: ScreenActions,
 ) -> Option<(Obj, DetailLabels)> {
     let parent = mount_surface(root, viewport)?;
-    let top = mount_header(
-        parent,
-        viewport,
-        "详情",
-        actions.on_back,
-        Some((DELETE_ICON, actions.on_delete)),
-    )?;
+    let top = mount_header(parent, viewport, "详情", actions.on_back)?;
     let safe = viewport.content();
     let area = safe.horizontal_inset(8)?;
     let brand = label(
         parent,
-        Rect::new(area.x, top + 36, area.w, 34),
+        Rect::new(area.x, top + 14, area.w, 34),
         "",
         Color::PrimaryText,
         Font::Medium24,
@@ -52,7 +65,7 @@ pub(super) fn mount_detail(
     )?;
     let account = label(
         parent,
-        Rect::new(safe.x, top + 73, safe.w, 58),
+        Rect::new(safe.x, top + 50, safe.w, 58),
         "",
         Color::SecondaryText,
         Font::Small24,
@@ -61,7 +74,7 @@ pub(super) fn mount_detail(
     )?;
     let code = label(
         parent,
-        Rect::new(area.x, top + 134, area.w, 45),
+        Rect::new(area.x, top + 114, area.w, 45),
         NO_CODE,
         Color::PrimaryText,
         Font::Demibold32,
@@ -70,7 +83,7 @@ pub(super) fn mount_detail(
     )?;
     let remaining = label(
         parent,
-        Rect::new(area.x, top + 212, area.w, 30),
+        Rect::new(area.x, top + 188, area.w, 30),
         "",
         Color::SecondaryText,
         Font::Small24,
@@ -79,14 +92,14 @@ pub(super) fn mount_detail(
     )?;
     let message = label(
         parent,
-        Rect::new(safe.x, top + 270, safe.w, 30),
+        Rect::new(safe.x, top + 229, safe.w, 30),
         "",
         Color::Error,
         Font::Small24,
         22,
         2,
     )?;
-    let progress_area = Rect::new(area.x + 12, top + 192, area.w - 24, 6);
+    let progress_area = Rect::new(area.x + 12, top + 169, area.w - 24, 6);
     let bar = unsafe {
         ProgressBar::new_with_options(
             parent,
@@ -96,6 +109,13 @@ pub(super) fn mount_detail(
             Default::default(),
         )
     }?;
+    mount_footer_action(
+        parent,
+        viewport,
+        DELETE_ICON,
+        round_button::Status::Neutral,
+        actions.on_delete,
+    )?;
     Some((
         parent,
         DetailLabels {
@@ -200,7 +220,7 @@ pub(super) fn mount_about(
         }?;
         top += height;
     }
-    mount_header(parent, viewport, "关于", on_back, None)?;
+    mount_header(parent, viewport, "关于", on_back)?;
     unsafe { page_indicator::footer_background_in(parent, viewport) };
     Some(())
 }
@@ -267,13 +287,18 @@ pub(super) fn mount_row(
     Some((card, code))
 }
 
-fn mount_header(
-    parent: Obj,
-    viewport: Viewport,
-    title: &str,
-    on_back: Callback,
-    action: Option<(&[u8], Callback)>,
-) -> Option<i32> {
+fn mount_header(parent: Obj, viewport: Viewport, title: &str, on_back: Callback) -> Option<i32> {
+    let back_options = round_button::Options {
+        position: round_button::Position::Top,
+        ..Default::default()
+    };
+    let slot = edge_slot(viewport);
+    let header_y = back_options.bounds(slot)?.bottom();
+    let cap = unsafe { lv::background(parent, slot.w, header_y, Color::Background.resolve(), 0) };
+    if cap.is_null() {
+        return None;
+    }
+    unsafe { lvx_object_clear_flag(cap, lv::CLICKABLE | lv::SCROLLABLE) };
     let options = HeaderOptions {
         style: HeaderStyle::Navigation,
         ..Default::default()
@@ -292,16 +317,64 @@ fn mount_header(
         return None;
     }
     unsafe {
+        lvx_object_align(header.root(), 1, 0, header_y);
         lvx_object_clear_flag(backdrop, lv::CLICKABLE | lv::SCROLLABLE);
         lvx_object_move_to_index(backdrop, 0);
+        round_button::create(
+            parent,
+            slot,
+            round_button::Icon::Back,
+            back_options,
+            Some(on_back),
+            0,
+        )?;
     }
     lv::style(backdrop, lv::BG_OPA, 245);
-    let safe = viewport.content();
-    mount_icon_button(parent, assets::ICON_BACK, safe.x, 30, true, on_back)?;
-    if let Some((icon, on_action)) = action {
-        mount_icon_button(parent, icon, safe.right() - 68, 30, true, on_action)?;
+    Some(header_y + header.height())
+}
+
+fn mount_footer_action(
+    parent: Obj,
+    viewport: Viewport,
+    icon: &[u8],
+    status: round_button::Status,
+    on_action: Callback,
+) -> Option<()> {
+    use aeris_ui::theme::ButtonTheme;
+    use round_button::Status::{Neutral, Primary};
+
+    let options = round_button::Options {
+        position: round_button::Position::Bottom,
+        status,
+        ..Default::default()
+    };
+    let bounds = options.bounds(edge_slot(viewport))?;
+    let face: &[u8] = match (options.theme, options.status) {
+        (ButtonTheme::Glass, Primary) => b"round-bottom-glass-accent-v2.bin\0",
+        (ButtonTheme::Glass, Neutral) => b"round-bottom-glass-neutral-v2.bin\0",
+        (ButtonTheme::Normal, Primary) => b"round-bottom-normal-accent-v2.bin\0",
+        (ButtonTheme::Normal, Neutral) => b"round-bottom-normal-neutral-v2.bin\0",
+    };
+    let button = unsafe { font::clip(parent, bounds.w, bounds.h, 0) }?;
+    unsafe {
+        lvx_object_align(button, 1, bounds.x, bounds.y);
+        let skin = lv::image(button, face, 0, 0);
+        let glyph = lv::image(
+            button,
+            icon,
+            (bounds.w - ACTION_ICON_SIZE) / 2,
+            (bounds.h - ACTION_ICON_SIZE) / 2,
+        );
+        if skin.is_null() || glyph.is_null() {
+            return None;
+        }
+        for child in [skin, glyph] {
+            lvx_object_clear_flag(child, lv::CLICKABLE | lv::SCROLLABLE);
+        }
+        anim::attach(button, bounds.w / 2, bounds.h / 2, anim::Feedback::Scale);
     }
-    Some(header.height())
+    lv::bind(button, on_action, 0);
+    Some(())
 }
 
 fn label(
