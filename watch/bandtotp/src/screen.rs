@@ -214,7 +214,9 @@ impl Screen {
             return None;
         }
         if band11 {
-            band11::mount_about(about, about_scroll, viewport, actions.on_back)?;
+            let header_bottom =
+                band11::mount_about(about, about_scroll, viewport, actions.on_back)?;
+            lv::style(about_scroll, PAD_TOP, (header_bottom + ROW_GAP) as u32);
         } else {
             mount_about(about_scroll, safe.w - 8)?;
         }
