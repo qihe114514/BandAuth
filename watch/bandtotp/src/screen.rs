@@ -265,14 +265,15 @@ impl Screen {
             )
         };
         set_label(confirm_note, "仅删除手环副本");
+        let note_detail_area = Rect::new(safe.x + 12, delete_top + 148, safe.w - 24, 64);
         let confirm_note_detail = unsafe {
             lv::label(
                 delete_overlay,
                 b"\0",
-                safe.x + 12,
-                delete_top + 148,
-                safe.w - 24,
-                64,
+                note_detail_area.x,
+                note_detail_area.y,
+                note_detail_area.w,
+                note_detail_area.h,
                 MUTED,
                 Font::Small24,
             )
@@ -285,7 +286,12 @@ impl Screen {
                 "AstroBox 保留；下次同步可能恢复"
             },
         );
-        let slider_area = Rect::new(safe.x, safe.bottom() - 104, safe.w, 88);
+        let slider_area = if viewport == DisplayProfile::BAND_11.viewport {
+            let top = note_detail_area.bottom() + ROW_GAP;
+            Rect::new(safe.x, top, safe.w, safe.bottom() - ROW_GAP - top)
+        } else {
+            Rect::new(safe.x, safe.bottom() - 104, safe.w, 88)
+        };
         let slider = unsafe {
             Slider::create(
                 delete_overlay,
