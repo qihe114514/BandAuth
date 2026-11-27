@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     brand,
-    screen::{Screen, ScreenActions, APP_MARK, DELETE_ICON, INFO_ICON},
+    screen::{Screen, ScreenActions, APP_MARK, DELETE_ICON, INFO_ICON, LARGE_APP_MARK},
 };
 
 const TICK_MS: u32 = 250;
@@ -33,6 +33,10 @@ pub fn start(root: Obj) -> bool {
         || !register_bitmap(
             &APP_MARK[..APP_MARK.len() - 1],
             include_bytes!("../assets/bandtotp-mark.bin"),
+        )
+        || !register_bitmap(
+            &LARGE_APP_MARK[..LARGE_APP_MARK.len() - 1],
+            include_bytes!("../assets/bandtotp-mark-large.bin"),
         )
         || !register_bitmap(
             &INFO_ICON[..INFO_ICON.len() - 1],

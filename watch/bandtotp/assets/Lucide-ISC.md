@@ -1,5 +1,5 @@
 `info.bin` and `trash-2.bin` are white LVGL bitmaps derived from the [Lucide v0.468.0](https://github.com/lucide-icons/lucide/tree/0.468.0) `info` and `trash-2` icons.
-`bandtotp-mark.svg` and its LVGL bitmap use the `shield-check` icon from the same release.
+`bandtotp-mark.svg` and its LVGL bitmaps use the `shield-check` icon from the same release.
 
 ISC License
 

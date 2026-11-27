@@ -20,14 +20,14 @@ mod title_motion;
 #[cfg(target_arch = "wasm32")]
 use aeris_ui::devbox::bindings::{
     lvx_image_set_scale, lvx_label_set_long_mode, lvx_label_set_text, lvx_object_align,
-    lvx_object_clear_flag, lvx_object_delete, lvx_object_move_to_index, lvx_object_set_size,
-    lvx_set_hidden,
+    lvx_object_clear_flag, lvx_object_delete, lvx_object_move_to_index, lvx_object_scroll_to_y,
+    lvx_object_set_size, lvx_set_hidden,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use canopus_target_private::{
     lvx_image_set_scale, lvx_label_set_long_mode, lvx_label_set_text, lvx_object_align,
-    lvx_object_clear_flag, lvx_object_delete, lvx_object_move_to_index, lvx_object_set_size,
-    lvx_set_hidden,
+    lvx_object_clear_flag, lvx_object_delete, lvx_object_move_to_index, lvx_object_scroll_to_y,
+    lvx_object_set_size, lvx_set_hidden,
 };
 
 use crate::brand;
@@ -52,6 +52,7 @@ type Callback = extern "C" fn(Obj);
 pub(crate) const INFO_ICON: &[u8] = b"info.bin\0";
 pub(crate) const DELETE_ICON: &[u8] = b"trash-2.bin\0";
 pub(crate) const APP_MARK: &[u8] = b"bandtotp-mark.bin\0";
+pub(crate) const LARGE_APP_MARK: &[u8] = b"bandtotp-mark-large.bin\0";
 
 #[derive(Clone, Copy)]
 pub struct ScreenActions {
@@ -106,7 +107,7 @@ pub struct Screen {
     detail: Obj,
     about: Obj,
     about_title: Obj,
-    shared_about_header: bool,
+    about_scroll: Obj,
     build_info: Obj,
     delete_overlay: Obj,
     delete_open: bool,
@@ -178,20 +179,18 @@ impl Screen {
         let safe = viewport.content();
         let main = mount_surface(root, viewport)?;
         let home = mount_surface(main, viewport)?;
-        let shared_about_header = viewport == DisplayProfile::BAND_10_PRO.viewport;
-        let (about, about_title) = info::mount_about(
-            if shared_about_header { main } else { root },
-            viewport,
-            actions.on_back,
-            actions.on_build_info,
-            shared_about_header,
-        )?;
+        let (about, about_title, about_scroll) =
+            info::mount_about(root, viewport, actions.on_back, actions.on_build_info)?;
         let build_info = info::mount_build_info(root, viewport, actions.on_back)?;
         let band11 = viewport == DisplayProfile::BAND_11.viewport;
         let navigation = NavigationLayout::new(viewport);
         let list_area = viewport.vertical_content();
         let safe_bottom_inset = (list_area.bottom() - safe.bottom()) as u32;
-        let footer_inset = FooterLayout::new(viewport).content_inset as u32;
+        let footer_inset = if viewport == DisplayProfile::BAND_10_PRO.viewport {
+            0
+        } else {
+            FooterLayout::new(viewport).content_inset as u32
+        };
         let footer_inset = if band11 {
             footer_inset.max(band11::list_footer_inset(viewport)?)
         } else {
@@ -232,10 +231,10 @@ impl Screen {
         if !band11 {
             if viewport == DisplayProfile::REDMI_WATCH.viewport {
                 mount_redmi_navigation(home, viewport, actions.on_about)?;
+                unsafe { page_indicator::footer_background_in(home, viewport) };
             } else {
                 mount_navigation(main, navigation, actions)?;
             }
-            unsafe { page_indicator::footer_background_in(home, viewport) };
         }
         let screen = Self {
             root,
@@ -245,7 +244,7 @@ impl Screen {
             detail,
             about,
             about_title,
-            shared_about_header,
+            about_scroll,
             build_info,
             delete_overlay,
             delete_open: false,
@@ -554,13 +553,12 @@ impl Screen {
         self.view = View::About;
         self.detail_index = None;
         if from_home {
-            if self.shared_about_header {
-                show_shared_header(true);
-            } else {
-                title_motion::enter(self.about_title, if self.band11 { 24 } else { 44 });
-            }
+            title_motion::enter(self.about_title);
         }
         self.show_current_page();
+        if from_home && !self.about_scroll.is_null() {
+            unsafe { lvx_object_scroll_to_y(self.about_scroll, 0, 0) };
+        }
     }
 
     pub fn open_build_info(&mut self) {
@@ -585,9 +583,6 @@ impl Screen {
     pub fn show_list(&mut self) -> bool {
         if self.view == View::List {
             return false;
-        }
-        if self.shared_about_header && matches!(self.view, View::About | View::BuildInfo) {
-            show_shared_header(false);
         }
         self.view = View::List;
         self.detail_index = None;
@@ -648,16 +643,17 @@ impl Screen {
             View::List => self.main,
             View::Detail if self.delete_open => self.delete_overlay,
             View::Detail => self.detail,
-            View::About if self.shared_about_header => self.main,
             View::About => self.about,
             View::BuildInfo => self.build_info,
         };
-        for page in [self.main, self.detail, self.delete_overlay, self.build_info] {
+        for page in [
+            self.main,
+            self.detail,
+            self.delete_overlay,
+            self.about,
+            self.build_info,
+        ] {
             unsafe { lvx_set_hidden(page, u32::from(page != current)) };
-        }
-        unsafe {
-            lvx_set_hidden(self.home, u32::from(self.view != View::List));
-            lvx_set_hidden(self.about, u32::from(self.view != View::About));
         }
     }
 
@@ -679,13 +675,7 @@ impl Screen {
         if list.is_null() {
             return false;
         }
-        let list_layer = if self.band11 || device::display_profile() == DisplayProfile::REDMI_WATCH
-        {
-            0
-        } else {
-            -2
-        };
-        unsafe { lvx_object_move_to_index(list, list_layer) };
+        unsafe { lvx_object_move_to_index(list, 0) };
         let width = self.list_area.w - 8;
         let compact = width < 240;
         let (logo_x, text_gap, end_inset) = if compact { (4, 4, 4) } else { (20, 16, 12) };
@@ -810,13 +800,6 @@ fn mount_navigation(parent: Obj, layout: NavigationLayout, actions: ScreenAction
         );
     }
     Some(())
-}
-
-fn show_shared_header(about: bool) {
-    header::show_secondary(about);
-    if title_motion::reduced_motion() {
-        header::settle_secondary();
-    }
 }
 
 fn mount_redmi_navigation(parent: Obj, viewport: Viewport, on_action: Callback) -> Option<()> {

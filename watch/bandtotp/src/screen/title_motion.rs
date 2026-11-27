@@ -1,4 +1,8 @@
-use aeris_ui::{device, Apx};
+use aeris_ui::{
+    device,
+    header::{HeaderLayout, HeaderProps, HeaderVariant},
+    Apx, TextSize,
+};
 use core::ptr::addr_of_mut;
 
 #[cfg(target_arch = "wasm32")]
@@ -10,8 +14,9 @@ use canopus_target_private::{lvx_timer_create, lvx_timer_delete};
 
 use super::{lv, set_label, Color, DisplayProfile, Font, Obj, Rect, Viewport, NULL, TEXT_ALIGN};
 
-const DURATION_MS: u32 = 240;
+const DURATION_MS: u32 = 200;
 const FRAME_MS: u32 = 16;
+const TRAVEL: i32 = 10;
 
 pub(super) fn mount(parent: Obj, viewport: Viewport, height: i32, text: &str) -> Option<Obj> {
     let safe = viewport.content();
@@ -22,8 +27,12 @@ pub(super) fn mount(parent: Obj, viewport: Viewport, height: i32, text: &str) ->
             2,
             Apx::from_halves(9),
         )
-    } else {
+    } else if viewport == DisplayProfile::REDMI_WATCH.viewport {
         (Rect::new(96, 58, bounds.w - 126, 32), 3, Apx::new(4))
+    } else {
+        let layout =
+            HeaderLayout::measure_in(HeaderProps::new("", text, HeaderVariant::Right), safe.w)?;
+        (layout.title?.horizontal_inset(10)?, 3, TextSize::Body.apx())
     };
     let layer = unsafe { device::font::clip(parent, bounds.w, height, 0) }?;
     let label = unsafe {
@@ -51,19 +60,18 @@ struct Motion {
     layer: Obj,
     timer: Obj,
     started_at: u32,
-    travel: i32,
 }
 
 static mut MOTION: Option<Motion> = None;
 
-pub(super) fn reduced_motion() -> bool {
+fn reduced_motion() -> bool {
     #[cfg(target_arch = "wasm32")]
     return unsafe { gallery_prefers_reduced_motion() };
     #[cfg(not(target_arch = "wasm32"))]
     false
 }
 
-pub(super) fn enter(layer: Obj, travel: i32) {
+pub(super) fn enter(layer: Obj) {
     finish();
     if layer.is_null() || reduced_motion() {
         return;
@@ -71,13 +79,12 @@ pub(super) fn enter(layer: Obj, travel: i32) {
     let timer = unsafe { lvx_timer_create(tick, FRAME_MS, NULL) };
     if !timer.is_null() {
         let started_at = device::anim::now_ms();
-        lv::style(layer, lv::TRANSLATE_X, (-travel) as u32);
+        lv::style(layer, lv::TRANSLATE_Y, TRAVEL as u32);
         unsafe {
             *addr_of_mut!(MOTION) = Some(Motion {
                 layer,
                 timer,
                 started_at,
-                travel,
             })
         };
     }
@@ -86,7 +93,7 @@ pub(super) fn enter(layer: Obj, travel: i32) {
 pub(super) fn finish() {
     if let Some(motion) = unsafe { (&mut *addr_of_mut!(MOTION)).take() } {
         unsafe { lvx_timer_delete(motion.timer) };
-        lv::style(motion.layer, lv::TRANSLATE_X, 0);
+        lv::style(motion.layer, lv::TRANSLATE_Y, 0);
     }
 }
 
@@ -100,7 +107,7 @@ extern "C" fn tick(_timer: Obj) {
     } else {
         let remaining = (DURATION_MS - elapsed) as i32;
         let duration = DURATION_MS as i32;
-        let offset = -motion.travel * remaining * remaining / (duration * duration);
-        lv::style(motion.layer, lv::TRANSLATE_X, offset as u32);
+        let offset = TRAVEL * remaining * remaining / (duration * duration);
+        lv::style(motion.layer, lv::TRANSLATE_Y, offset as u32);
     }
 }

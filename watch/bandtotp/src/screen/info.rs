@@ -3,7 +3,7 @@ use aeris_ui::device::{self, page, round_button, text_block};
 use super::{
     lv, mount_list, mount_surface, page_indicator, set_label, title_motion, Callback, Color,
     DisplayProfile, Font, FooterLayout, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect, Viewport,
-    APP_MARK, HEADER_HEIGHT, NULL, ROW_GAP, TEXT_ALIGN,
+    APP_MARK, LARGE_APP_MARK, NULL, ROW_GAP, TEXT_ALIGN,
 };
 
 const APP_NAME: &str = "Band TOTP";
@@ -12,37 +12,38 @@ const BUILD_INFO: &str = "编译信息";
 const ONE_LINE: i32 = 104;
 const TWO_LINES: i32 = 140;
 const MARK_SIZE: i32 = 54;
+const LARGE_MARK_SIZE: i32 = 92;
 
 pub(super) fn mount_about(
     root: Obj,
     viewport: Viewport,
     on_back: Callback,
     on_build_info: Callback,
-    shared_header: bool,
-) -> Option<(Obj, Obj)> {
-    let (surface, area, title) = if shared_header {
-        let safe = viewport.content();
-        let top = safe.y + HEADER_HEIGHT;
-        (
-            mount_surface(root, viewport)?,
-            Rect::new(safe.x, top, safe.w, viewport.bounds().h - top),
-            NULL,
-        )
-    } else {
-        mount_frame(root, viewport, "关于", on_back, true)?
-    };
+) -> Option<(Obj, Obj, Obj)> {
+    let (surface, area, title) = mount_frame(root, viewport, "关于", on_back, true)?;
     let compact = viewport == DisplayProfile::BAND_11.viewport;
     let credit_height = if compact { 82 } else { ONE_LINE };
-    mount_identity(surface, area, compact)?;
-    let credits_top = area.y + 80;
+    let (content, area, credits_top) = if compact {
+        let scroll = mount_list(surface, area, 0, ROW_GAP as u32);
+        if scroll.is_null() {
+            return None;
+        }
+        unsafe { super::lvx_object_move_to_index(scroll, 0) };
+        let local = Rect::new(0, 0, area.w, area.h);
+        let identity_bottom = mount_centered_identity(scroll, local)?;
+        (scroll, local, identity_bottom + ROW_GAP)
+    } else {
+        mount_identity(surface, area)?;
+        (surface, area, area.y + 80)
+    };
     text(
-        surface,
+        content,
         Rect::new(area.x, credits_top, area.w, credit_height),
         "开发者",
         "其核",
     )?;
     text(
-        surface,
+        content,
         Rect::new(area.x, credits_top + credit_height, area.w, credit_height),
         "特别感谢",
         "安龙",
@@ -52,58 +53,78 @@ pub(super) fn mount_about(
         ..Default::default()
     };
     let height = options.style.height_in(viewport);
+    let button_top = if compact {
+        credits_top + 2 * credit_height + ROW_GAP
+    } else {
+        area.bottom() - height - 10
+    };
     let button = unsafe {
         page::button_with_options(
-            surface,
-            Rect::new(area.x + 4, area.bottom() - height - 10, area.w - 8, height),
+            content,
+            Rect::new(area.x + 4, button_top, area.w - 8, height),
             BUILD_INFO,
             on_build_info,
             0,
             options,
         )
     };
-    (!button.is_null()).then_some((surface, title))
+    let scroll = if compact { content } else { NULL };
+    (!button.is_null()).then_some((surface, title, scroll))
 }
 
-fn mount_identity(parent: Obj, area: Rect, compact: bool) -> Option<()> {
-    let icon_x = area.x + if compact { 8 } else { 18 };
+fn mount_identity(parent: Obj, area: Rect) -> Option<()> {
+    let icon_x = area.x + 18;
     let icon_y = area.y + 18;
-    let mark = unsafe { lv::image(parent, APP_MARK, icon_x, icon_y) };
+    mount_mark(parent, APP_MARK, icon_x, icon_y)?;
+    let text_x = icon_x + MARK_SIZE + 14;
+    let width = area.right() - text_x;
+    mount_identity_text(
+        parent,
+        Rect::new(text_x, icon_y - 2, width, 31),
+        Rect::new(text_x, icon_y + 31, width, 26),
+        1,
+    )
+}
+
+fn mount_centered_identity(parent: Obj, area: Rect) -> Option<i32> {
+    mount_mark(parent, LARGE_APP_MARK, (area.w - LARGE_MARK_SIZE) / 2, 0)?;
+    let name = Rect::new(0, 111, area.w, 36);
+    let version = Rect::new(0, 151, area.w, 28);
+    mount_identity_text(parent, name, version, 2)?;
+    Some(version.bottom())
+}
+
+fn mount_mark(parent: Obj, asset: &[u8], x: i32, y: i32) -> Option<()> {
+    let mark = unsafe { lv::image(parent, asset, x, y) };
     if mark.is_null() {
         return None;
     }
     unsafe { super::lvx_object_clear_flag(mark, lv::CLICKABLE | lv::SCROLLABLE) };
-    let text_x = icon_x + MARK_SIZE + if compact { 4 } else { 14 };
-    let width = area.right() - text_x;
-    for (value, y, line, font, size, color) in [
-        (
-            APP_NAME,
-            icon_y - 2,
-            31,
-            if compact {
-                Font::Medium24
-            } else {
-                Font::Demibold32
-            },
-            if compact { 22 } else { 30 },
-            Color::PrimaryText,
-        ),
-        (
-            VERSION,
-            icon_y + 31,
-            26,
-            Font::Small24,
-            22,
-            Color::SecondaryText,
-        ),
+    Some(())
+}
+
+fn mount_identity_text(parent: Obj, name: Rect, version: Rect, align: u32) -> Option<()> {
+    for (value, area, font, size, color) in [
+        (APP_NAME, name, Font::Demibold32, 30, Color::PrimaryText),
+        (VERSION, version, Font::Small24, 22, Color::SecondaryText),
     ] {
-        let label =
-            unsafe { lv::label(parent, b"\0", text_x, y, width, line, color.resolve(), font) };
+        let label = unsafe {
+            lv::label(
+                parent,
+                b"\0",
+                area.x,
+                area.y,
+                area.w,
+                area.h,
+                color.resolve(),
+                font,
+            )
+        };
         if label.is_null() {
             return None;
         }
-        lv::text_px(label, width, line, 1, font, size);
-        lv::style(label, TEXT_ALIGN, 1);
+        lv::text_px(label, area.w, area.h, align, font, size);
+        lv::style(label, TEXT_ALIGN, align);
         set_label(label, value);
     }
     Some(())
@@ -111,11 +132,10 @@ fn mount_identity(parent: Obj, area: Rect, compact: bool) -> Option<()> {
 
 pub(super) fn mount_build_info(root: Obj, viewport: Viewport, on_back: Callback) -> Option<Obj> {
     let (surface, area, _) = mount_frame(root, viewport, BUILD_INFO, on_back, false)?;
-    let band11 = viewport == DisplayProfile::BAND_11.viewport;
-    let padding = if band11 {
-        ROW_GAP
-    } else {
+    let padding = if viewport == DisplayProfile::REDMI_WATCH.viewport {
         FooterLayout::new(viewport).content_inset
+    } else {
+        ROW_GAP
     };
     let scroll = mount_list(surface, area, ROW_GAP, padding as u32);
     if scroll.is_null() {
@@ -173,7 +193,7 @@ fn mount_frame(
         bottom -= super::band11::list_footer_inset(viewport)? as i32;
     }
     unsafe {
-        if title == BUILD_INFO || band11 {
+        if band11 || (title == BUILD_INFO && viewport == DisplayProfile::REDMI_WATCH.viewport) {
             page_indicator::footer_background_in(surface, viewport);
         }
         if band11 {
