@@ -1,16 +1,12 @@
 use aeris_ui::device::{anim, font, round_button};
 
 use super::{
-    assets, brand, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_align,
+    assets, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_align,
     lvx_object_clear_flag, lvx_object_move_to_index, mount_surface, set_label, Callback, Color,
-    DetailLabels, Entry, Font, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect, ScreenActions,
-    Slider, Viewport, DELETE_ICON, HEADER_HEIGHT, HEADER_WIDTH, INFO_ICON, LOGO_SIZE, NO_CODE,
-    ROW_GAP, TEXT_ALIGN,
+    DetailLabels, Font, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect, ScreenActions, Slider,
+    Viewport, DELETE_ICON, HEADER_HEIGHT, HEADER_WIDTH, INFO_ICON, NO_CODE, ROW_GAP, TEXT_ALIGN,
 };
 
-const CARD_HEIGHT: i32 = 106;
-const CARD_INSET: i32 = 16;
-const LOGO_EDGE: i32 = 30;
 const EDGE_MARGIN: i32 = 4;
 const ACTION_ICON_SIZE: i32 = 40;
 const IMAGE_RECOLOR: u32 = 69;
@@ -37,10 +33,9 @@ pub(super) fn mount_home_header(parent: Obj, viewport: Viewport) -> Option<i32> 
 pub(super) fn mount_list_about(
     parent: Obj,
     width: i32,
-    entry_count: usize,
+    top: i32,
     on_about: Callback,
 ) -> Option<()> {
-    let top = entry_count.max(1) as i32 * (CARD_HEIGHT + ROW_GAP);
     let slot = Rect::new(0, top, width, 78);
     mount_footer_action(
         parent,
@@ -187,68 +182,6 @@ pub(super) fn mount_delete(
         )
     }?;
     Some((parent, slider))
-}
-
-pub(super) fn mount_row(
-    parent: Obj,
-    width: i32,
-    index: usize,
-    entry: &Entry,
-) -> Option<(Obj, Obj)> {
-    let top = index as i32 * (CARD_HEIGHT + ROW_GAP);
-    let card = unsafe { lv::card_in(parent, Rect::new(4, top, width, CARD_HEIGHT)) };
-    if card.is_null() {
-        return None;
-    }
-    let company = brand::lookup(entry.issuer.as_str());
-    let issuer = super::display_issuer(entry, company.mark);
-    let logo_inset = (LOGO_SIZE - LOGO_EDGE) / 2;
-    let logo = company
-        .logo_path
-        .map_or(core::ptr::null_mut(), |path| unsafe {
-            lv::image(card, path, CARD_INSET - logo_inset, 14 - logo_inset)
-        });
-    if logo.is_null() {
-        let initial = issuer
-            .chars()
-            .next()
-            .map_or(company.mark, |letter| &issuer[..letter.len_utf8()]);
-        label(
-            card,
-            Rect::new(CARD_INSET, 17, LOGO_EDGE, 27),
-            initial,
-            Color::SecondaryText,
-            Font::Medium24,
-            22,
-            2,
-        )?;
-    } else {
-        let scale = (LOGO_EDGE * 256 + LOGO_SIZE / 2) / LOGO_SIZE;
-        unsafe {
-            lvx_image_set_scale(logo, scale, scale);
-            lvx_object_clear_flag(logo, lv::CLICKABLE | lv::SCROLLABLE);
-        }
-    }
-    let issuer_x = CARD_INSET + LOGO_EDGE + 8;
-    label(
-        card,
-        Rect::new(issuer_x, 15, width - issuer_x - CARD_INSET, 28),
-        issuer,
-        Color::SecondaryText,
-        Font::Small24,
-        22,
-        1,
-    )?;
-    let code = label(
-        card,
-        Rect::new(CARD_INSET, 54, width - 2 * CARD_INSET, 38),
-        NO_CODE,
-        Color::PrimaryText,
-        Font::Medium28,
-        28,
-        1,
-    )?;
-    Some((card, code))
 }
 
 fn mount_header(parent: Obj, viewport: Viewport, title: &str) -> Option<i32> {

@@ -1,4 +1,5 @@
 use aeris_ui::{
+    card::REDMI_CARD_MIN_HEIGHT,
     device::{
         self, assets,
         confirm_slider::Slider,
@@ -33,14 +34,21 @@ use canopus_target_private::{
 
 use crate::brand;
 
-const ROW_HEIGHT: i32 = 98;
+const ROW_HEIGHT: i32 = 106;
 const ROW_GAP: i32 = 8;
+const ROW_INSET: i32 = 16;
+const ROW_ICON_SIZE: i32 = 26;
+const ROW_CODE_END_INSET: i32 = 10;
+const ROW_BACKGROUND: u32 = 0x242424;
+const ROW_TITLE: u32 = 0xB8B8B8;
+const ROW_CODE: u32 = 0xFFFFFF;
 const LIST_BOTTOM_PADDING: u32 = 18;
 const LOGO_SIZE: i32 = 52;
 const REDMI_HEADER_HEIGHT: i32 = 108;
 const REDMI_TITLE_Y: i32 = 64;
 const PAD_TOP: u32 = 16;
 const PAD_BOTTOM: u32 = 17;
+const BG_COLOR: u32 = 28;
 const TEXT_ALIGN: u32 = 94;
 const NO_CODE: &str = "—";
 const NULL: Obj = core::ptr::null_mut();
@@ -112,6 +120,7 @@ pub struct Screen {
     list_area: Rect,
     list_inset: i32,
     list_bottom_padding: u32,
+    row_height: i32,
     band11: bool,
     row_codes: [RowCode; MAX_ENTRIES],
     notice: Obj,
@@ -230,6 +239,11 @@ impl Screen {
             list_area,
             list_inset,
             list_bottom_padding,
+            row_height: if viewport == DisplayProfile::REDMI_WATCH.viewport {
+                REDMI_CARD_MIN_HEIGHT
+            } else {
+                ROW_HEIGHT
+            },
             band11,
             row_codes: [RowCode::EMPTY; MAX_ENTRIES],
             notice,
@@ -647,62 +661,24 @@ impl Screen {
         }
         unsafe { lvx_object_move_to_index(list, 0) };
         let width = self.list_area.w - 8;
-        let compact = width < 240;
-        let (logo_x, text_gap, end_inset) = if compact { (4, 4, 4) } else { (20, 16, 12) };
-        let text_x = logo_x + LOGO_SIZE + text_gap;
-        let text_width = width - text_x - end_inset;
+        let row_pitch = self.row_height + ROW_GAP;
         for (index, entry) in vault.iter().enumerate() {
-            if self.band11 {
-                let Some((card, code)) = band11::mount_row(list, width, index, entry) else {
-                    unsafe { lvx_object_delete(list) };
-                    return false;
-                };
-                self.row_codes[index].label = code;
-                lv::bind(card, self.on_select, index);
-                continue;
-            }
-            let y = index as i32 * (ROW_HEIGHT + ROW_GAP);
-            let card = unsafe { lv::card_in(list, Rect::new(4, y, width, ROW_HEIGHT)) };
-            if card.is_null() {
+            let area = Rect::new(4, index as i32 * row_pitch, width, self.row_height);
+            let Some((card, code)) = mount_row(list, area, entry) else {
                 unsafe { lvx_object_delete(list) };
                 return false;
-            }
-            let company = brand::lookup(entry.issuer.as_str());
-            let issuer = display_issuer(entry, company.mark);
-            mount_logo(card, company, issuer, logo_x);
-            let title_font = if compact {
-                Font::Medium28
-            } else {
-                Font::Demibold32
             };
-            let title = row_label(
-                card,
-                Rect::new(text_x, 15, text_width, 38),
-                issuer,
-                Color::PrimaryText.resolve(),
-                title_font,
-            );
-            let code = row_label(
-                card,
-                Rect::new(text_x, 55, text_width, 34),
-                NO_CODE,
-                Color::SecondaryText.resolve(),
-                Font::Small24,
-            );
-            if title.is_null() || code.is_null() {
-                unsafe { lvx_object_delete(list) };
-                return false;
-            }
-            if compact {
-                lv::text_px(code, text_width, 34, 1, Font::Small24, 22);
-                lv::style(card, lv::BG_OPA, 34);
-            }
             self.row_codes[index].label = code;
             lv::bind(card, self.on_select, index);
         }
         if self.band11
-            && band11::mount_list_about(list, self.list_area.w, vault.len(), self.on_about)
-                .is_none()
+            && band11::mount_list_about(
+                list,
+                self.list_area.w,
+                vault.len().max(1) as i32 * row_pitch,
+                self.on_about,
+            )
+            .is_none()
         {
             unsafe { lvx_object_delete(list) };
             return false;
@@ -892,41 +868,92 @@ fn mount_list(parent: Obj, area: Rect, top: i32, bottom_padding: u32) -> Obj {
     list
 }
 
-fn row_label(parent: Obj, area: Rect, text: &str, color: u32, font: Font) -> Obj {
-    let label = unsafe { lv::label(parent, b"\0", area.x, area.y, area.w, area.h, color, font) };
-    set_label(label, text);
-    if !label.is_null() {
-        lv::style(label, TEXT_ALIGN, 1);
-        unsafe { lvx_label_set_long_mode(label, 1) };
+fn mount_row(parent: Obj, area: Rect, entry: &Entry) -> Option<(Obj, Obj)> {
+    let card = unsafe { lv::card_in(parent, area) };
+    if card.is_null() {
+        return None;
     }
-    label
+    lv::style(card, BG_COLOR, ROW_BACKGROUND);
+    lv::style(card, lv::BG_OPA, 255);
+
+    let company = brand::lookup(entry.issuer.as_str());
+    let issuer = display_issuer(entry, company.mark);
+    let top = (area.h - ROW_HEIGHT) / 2;
+    let icon_x = area.w - ROW_INSET - ROW_ICON_SIZE;
+    row_label(
+        card,
+        Rect::new(ROW_INSET, top + 16, icon_x - ROW_INSET - 8, 32),
+        issuer,
+        ROW_TITLE,
+        Font::Medium24,
+        22,
+        1,
+    )?;
+    let code = row_label(
+        card,
+        Rect::new(
+            ROW_INSET,
+            top + 48,
+            area.w - ROW_INSET - ROW_CODE_END_INSET,
+            42,
+        ),
+        NO_CODE,
+        ROW_CODE,
+        Font::Demibold32,
+        28,
+        1,
+    )?;
+    mount_logo(card, company, issuer, icon_x, top + 17)?;
+    Some((card, code))
 }
 
-fn mount_logo(card: Obj, brand: brand::Brand, issuer: &str, x: i32) {
+fn row_label(
+    parent: Obj,
+    area: Rect,
+    text: &str,
+    color: u32,
+    font: Font,
+    size: i32,
+    align: u32,
+) -> Option<Obj> {
+    let label = unsafe { lv::label(parent, b"\0", area.x, area.y, area.w, area.h, color, font) };
+    if label.is_null() {
+        return None;
+    }
+    lv::text_px(label, area.w, area.h, align, font, size);
+    lv::style(label, TEXT_ALIGN, align);
+    unsafe { lvx_label_set_long_mode(label, 1) };
+    set_label(label, text);
+    Some(label)
+}
+
+fn mount_logo(card: Obj, brand: brand::Brand, issuer: &str, x: i32, y: i32) -> Option<()> {
+    let inset = (LOGO_SIZE - ROW_ICON_SIZE) / 2;
     let logo = brand.logo_path.map_or(NULL, |path| unsafe {
-        lv::image(card, path, x, (ROW_HEIGHT - LOGO_SIZE) / 2)
+        lv::image(card, path, x - inset, y - inset)
     });
     if logo.is_null() {
         let initial = issuer
             .chars()
             .next()
             .map_or(brand.mark, |letter| &issuer[..letter.len_utf8()]);
-        let label = unsafe {
-            lv::label(
-                card,
-                b"\0",
-                x,
-                (ROW_HEIGHT - 30) / 2,
-                LOGO_SIZE,
-                34,
-                Color::PrimaryText.resolve(),
-                Font::Medium24,
-            )
-        };
-        set_label(label, initial);
+        row_label(
+            card,
+            Rect::new(x, y, ROW_ICON_SIZE, 30),
+            initial,
+            ROW_TITLE,
+            Font::Medium24,
+            22,
+            2,
+        )?;
     } else {
-        unsafe { lvx_object_clear_flag(logo, lv::CLICKABLE | lv::SCROLLABLE) };
+        let scale = ROW_ICON_SIZE * 256 / LOGO_SIZE;
+        unsafe {
+            lvx_image_set_scale(logo, scale, scale);
+            lvx_object_clear_flag(logo, lv::CLICKABLE | lv::SCROLLABLE);
+        }
     }
+    Some(())
 }
 
 fn display_issuer<'a>(entry: &'a Entry, mark: &'a str) -> &'a str {
