@@ -40,4 +40,4 @@ cargo build --manifest-path companion/Cargo.toml --target wasm32-wasip2 --releas
 
 手环需在配置好匹配 Canopus SDK 与目标私有依赖的环境中，通过 `canopus package --build` 构建发布包。主题色和 Band 10 Pro、Band 11、REDMI Watch 6 的预览配置集中在 `watch/bandtotp/aeris.config.toml`；启动器和 Emscripten 工具链需按 [Aeris DevBox 文档](https://abox.run/docs/canopus-dev/devbox)安装。当前 Canopus SDK 的 target-private 原生页面后端尚未包含 REDMI Watch 6，因此 RW6 先支持 DevBox UI 预览，不生成原生发布包。
 
-**当前原生设备范围：** Xiaomi Band 10 Pro `3.101.043`、Band 11 `4.100.155`。REDMI Watch 6 `3.100.043` 当前仅用于 DevBox UI 预览。原生页面注册和密钥同步需要在 DevBox / Mirage / 真机上进一步验证；源码构建本身不能证明设备固件行为。
+**当前原生设备范围：** Xiaomi Band 10 Pro `3.101.043`、Band 11 `4.100.155` 和 `4.100.179`。REDMI Watch 6 `3.100.043` 当前仅用于 DevBox UI 预览。原生页面注册和密钥同步需要在 DevBox / Mirage / 真机上进一步验证；源码构建本身不能证明设备固件行为。

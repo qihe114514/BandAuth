@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "bandtotp"
-version = "0.1.30"
-version_code = 31
+version = "0.1.31"
+version_code = 32
 kind = "target"
 language = "rust"
 lifecycle = "resident-after-activation"
@@ -13,7 +13,7 @@ canopus_abi = "2"
 sources = ["Cargo.toml"]
 
 [targets]
-include = ["xiaomi-band-10-pro-3.101.043", "xiaomi-band-11-4.100.155"]
+include = ["xiaomi-band-10-pro-3.101.043", "xiaomi-band-11-4.100.155", "xiaomi-band-11-4.100.179"]
 
 [resources]
 files = [

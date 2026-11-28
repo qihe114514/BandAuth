@@ -1,6 +1,6 @@
 [package]
 name = "bandtotp"
-version = "0.1.30"
+version = "0.1.31"
 edition = "2021"
 
 [lib]
@@ -10,11 +10,12 @@ crate-type = ["staticlib"]
 default = []
 device = ["dep:aeris-ui", "dep:canopus-abi", "dep:canopus-runtime", "dep:canopus-target-private"]
 target-xiaomi-band-10-pro-3-101-043 = ["device", "aeris-ui/band-10-pro"]
-target-xiaomi-band-11-4-100-155 = ["device", "aeris-ui/band-11"]
+target-xiaomi-band-11-4-100-155 = ["device", "aeris-ui/band-11", "canopus-target-private/target-xiaomi-band-11-4-100-155"]
+target-xiaomi-band-11-4-100-179 = ["device", "aeris-ui/band-11", "canopus-target-private/target-xiaomi-band-11-4-100-179"]
 devbox = ["dep:aeris-ui", "aeris-ui/devbox"]
 
 [dependencies]
-aeris-ui = { git = "https://github.com/ClaralightDesign/Aeris-UI.git", rev = "c6e99171ca61b4fee4d9988d94250905b373e25b", optional = true }
+aeris-ui = { path = "vendor/aeris-ui/crates/aeris-ui", optional = true }
 bandtotp-core = { path = "../../core" }
 heapless = "0.8"
 
@@ -27,6 +28,7 @@ canopus-runtime = { git = "https://github.com/AstralSightStudios/Canopus.git", r
 canopus-target-private = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true, default-features = false }
 
 [workspace]
+exclude = ["vendor/aeris-ui/crates/aeris-ui", "vendor/aeris-ui/crates/rolling-digits"]
 
 [profile.release]
 panic = "abort"

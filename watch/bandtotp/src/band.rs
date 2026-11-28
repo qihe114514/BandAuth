@@ -502,11 +502,6 @@ const fn pack<const N: usize>(source: &[u8]) -> [u8; N] {
     output
 }
 
-#[cfg(feature = "target-xiaomi-band-10-pro-3-101-043")]
-const TARGET_ID: &[u8] = b"xiaomi-band-10-pro-3.101.043";
-#[cfg(feature = "target-xiaomi-band-11-4-100-155")]
-const TARGET_ID: &[u8] = b"xiaomi-band-11-4.100.155";
-
 #[no_mangle]
 pub static canopus_module_descriptor: ModuleDescriptorV1 = ModuleDescriptorV1 {
     struct_size: size_of::<ModuleDescriptorV1>() as u32,
@@ -520,7 +515,7 @@ pub static canopus_module_descriptor: ModuleDescriptorV1 = ModuleDescriptorV1 {
     module_id: pack(b"bandtotp"),
     module_version: pack(env!("CARGO_PKG_VERSION").as_bytes()),
     build_id: pack(concat!("bandtotp-", env!("CARGO_PKG_VERSION")).as_bytes()),
-    target_id: pack(TARGET_ID),
+    target_id: pack(canopus_target_private::SELECTED_TARGET_ID.as_bytes()),
     prepare: Some(prepare),
     activate: Some(activate),
     deactivate: Some(canopus_mod_stop),
