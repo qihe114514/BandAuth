@@ -1,10 +1,9 @@
 use aeris_ui::device::{self, page, round_button, text_block};
 
 use super::{
-    lv, lvx_image_set_scale, lvx_object_clear_flag, mount_list, mount_surface, page_indicator,
-    set_label, title_motion, Callback, Color, DisplayProfile, Font, FooterLayout, HeaderBar,
-    HeaderOptions, HeaderStyle, Obj, Rect, Viewport, ABOUT_GLOW, APP_MARK, LARGE_APP_MARK, NULL,
-    ROW_GAP, TEXT_ALIGN,
+    lv, mount_list, mount_surface, page_indicator, set_label, title_motion, Callback, Color,
+    DisplayProfile, Font, FooterLayout, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect, Viewport,
+    APP_MARK, LARGE_APP_MARK, NULL, ROW_GAP, TEXT_ALIGN,
 };
 
 const APP_NAME: &str = "Band TOTP";
@@ -14,8 +13,6 @@ const ONE_LINE: i32 = 104;
 const TWO_LINES: i32 = 140;
 const MARK_SIZE: i32 = 54;
 const LARGE_MARK_SIZE: i32 = 92;
-const GLOW_WIDTH: i32 = 128;
-const GLOW_HEIGHT: i32 = 96;
 
 pub(super) fn mount_about(
     root: Obj,
@@ -71,7 +68,6 @@ pub(super) fn mount_about(
             options,
         )
     };
-    mount_glow(surface, viewport);
     let scroll = if compact { content } else { NULL };
     (!button.is_null()).then_some((surface, title, scroll))
 }
@@ -105,26 +101,6 @@ fn mount_mark(parent: Obj, asset: &[u8], x: i32, y: i32) -> Option<()> {
     }
     unsafe { super::lvx_object_clear_flag(mark, lv::CLICKABLE | lv::SCROLLABLE) };
     Some(())
-}
-
-fn mount_glow(parent: Obj, viewport: Viewport) {
-    let image = unsafe { lv::image(parent, ABOUT_GLOW, 0, 0) };
-    if image.is_null() {
-        return;
-    }
-    let bounds = viewport.bounds();
-    let height = bounds.h * 46 / 100;
-    lv::style(image, lv::TRANSFORM_PIVOT_X, 0);
-    lv::style(image, lv::TRANSFORM_PIVOT_Y, 0);
-    unsafe {
-        lvx_image_set_scale(
-            image,
-            ((bounds.w + 1) * 256 + GLOW_WIDTH - 1) / GLOW_WIDTH,
-            (height * 256 + GLOW_HEIGHT - 1) / GLOW_HEIGHT,
-        );
-        lvx_object_clear_flag(image, lv::CLICKABLE | lv::SCROLLABLE);
-        super::lvx_object_move_to_index(image, 0);
-    }
 }
 
 fn mount_identity_text(parent: Obj, name: Rect, version: Rect, align: u32) -> Option<()> {

@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "bandtotp"
-version = "0.1.17"
-version_code = 18
+version = "0.1.18"
+version_code = 19
 kind = "target"
 language = "rust"
 lifecycle = "resident-after-activation"
@@ -17,7 +17,6 @@ include = ["xiaomi-band-10-pro-3.101.043", "xiaomi-band-11-4.100.155"]
 
 [resources]
 files = [
-    "assets/about-glow.bin",
     "assets/Lucide-ISC.md",
     "assets/bandtotp-mark.bin",
     "assets/bandtotp-mark-large.bin",

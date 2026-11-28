@@ -1,6 +1,6 @@
 # Band TOTP
 
-面向 Canopus 手环的 TOTP 验证码工具，配套 AstroBox 插件用于本地密钥管理。手环使用黑底、玫瑰粉强调色和琥珀色进度条，关于页顶部从暖色渐隐到黑底，并根据 Aeris UI 提供的屏幕视口和安全区适配不同设备。
+面向 Canopus 手环的 TOTP 验证码工具，配套 AstroBox 插件用于本地密钥管理。手环使用黑底、玫瑰粉强调色和琥珀色进度条，并根据 Aeris UI 提供的屏幕视口和安全区适配不同设备。
 
 应用图标「砂时」用倾斜的沙漏剪影表示验证码的有效期。查看[图标预览](design/icon/index.html)或[配色来源与导出方法](design/icon/README.md)。
 
