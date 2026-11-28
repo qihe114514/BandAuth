@@ -26,8 +26,6 @@ use exports::astrobox::psys_plugin_v4::{canopusconnect, event, lifecycle};
 
 const MODULE_NAME: &str = "bandtotp";
 const SYNC_TIMEOUT_MS: u64 = 5_000;
-const REFRESH_INTERVAL_MS: u64 = 1_000;
-const REFRESH_PAYLOAD: &str = "bandtotp-refresh";
 const MAX_TEXT_INPUT_BYTES: usize = 256;
 
 static NEXT_TX: LazyLock<AtomicU32> = LazyLock::new(|| {
@@ -56,12 +54,12 @@ struct EntryLabel {
 struct AppState {
     form: Form,
     entry_labels: Vec<EntryLabel>,
+    devices: Vec<device::DeviceInfo>,
     editing: bool,
     selected_device: String,
     selected_format: String,
     message: String,
     pending: Option<sync::Pending>,
-    refresh_timer: Option<u64>,
     render_id: String,
 }
 
@@ -77,12 +75,12 @@ impl AppState {
                 period: String::new(),
             },
             entry_labels: Vec::new(),
+            devices: Vec::new(),
             editing: false,
             selected_device: String::new(),
             selected_format: String::new(),
             message: String::new(),
             pending: None,
-            refresh_timer: None,
             render_id: String::new(),
         }
     }
@@ -96,8 +94,6 @@ impl lifecycle::Guest for Plugin {
             Ok(entries) => update_entry_labels(&entries),
             Err(error) => set_message(format!("本地密钥文件无法读取：{error}")),
         }
-        let timer_id = timer::set_interval(REFRESH_INTERVAL_MS, REFRESH_PAYLOAD);
-        lock_state().refresh_timer = Some(timer_id);
     }
 }
 
@@ -125,6 +121,10 @@ impl event::Guest for Plugin {
             "entry-form-cancel" => cancel_entry_form(),
             "import" => import_file().await,
             "export" => export_file().await,
+            "refresh-devices" => {
+                refresh_devices().await;
+                Ok(())
+            }
             "sync" => sync_selected_device(false).await,
             "sync-clock" => sync_selected_device(true).await,
             id if id.starts_with("entry-delete-") => delete_entry(id).await,
@@ -133,7 +133,7 @@ impl event::Guest for Plugin {
         if let Err(error) = result {
             set_message(error);
         }
-        rerender().await;
+        rerender();
         String::new()
     }
 
@@ -142,11 +142,11 @@ impl event::Guest for Plugin {
             let mut state = lock_state();
             state.render_id = element_id.clone();
         }
-        render(&element_id).await;
+        render(&element_id);
     }
 
     async fn on_card_render(card_id: String) {
-        render(&card_id).await;
+        render(&card_id);
     }
 }
 
@@ -460,6 +460,24 @@ async fn sync_selected_device(clock_only: bool) -> Result<(), String> {
     Ok(())
 }
 
+async fn refresh_devices() {
+    let mut devices = device::get_connected_device_list().await;
+    devices.retain(|item| !item.addr.is_empty());
+    let mut state = lock_state();
+    if !devices
+        .iter()
+        .any(|item| item.addr == state.selected_device)
+    {
+        state.selected_device.clear();
+    }
+    state.message = if devices.is_empty() {
+        "未找到已连接设备。请检查 AstroBox 的连接和插件设备权限。".to_string()
+    } else {
+        String::new()
+    };
+    state.devices = devices;
+}
+
 async fn drive_sync(tx: u32, mut next: sync::Next) {
     while next == sync::Next::Send {
         let (addr, frame) = {
@@ -504,6 +522,8 @@ async fn drive_sync(tx: u32, mut next: sync::Next) {
             pending.step()
         };
         finish_sync(tx, sync_message(step, result)).await;
+    } else if next == sync::Next::Wait {
+        rerender();
     }
 }
 
@@ -519,7 +539,7 @@ async fn finish_sync(tx: u32, message: String) {
     };
     let _ = host_canopusconnect::unlisten(addr, MODULE_NAME.to_string()).await;
     lock_state().pending = None;
-    rerender().await;
+    rerender();
 }
 
 async fn handle_timer_event(payload: &str) {
@@ -535,13 +555,6 @@ async fn handle_timer_event(payload: &str) {
     let Some(timer_payload) = value.get("payload").and_then(Value::as_str) else {
         return;
     };
-
-    if kind == "interval" && timer_payload == REFRESH_PAYLOAD {
-        if lock_state().refresh_timer == Some(timer_id) {
-            rerender().await;
-        }
-        return;
-    }
 
     if kind != "timeout" || timer_payload != sync::TIMEOUT_PAYLOAD {
         return;
@@ -657,33 +670,27 @@ fn render_id() -> String {
     lock_state().render_id.clone()
 }
 
-async fn rerender() {
+fn rerender() {
     let id = render_id();
     if !id.is_empty() {
-        render(&id).await;
+        render(&id);
     }
 }
 
-async fn render(id: &str) {
-    let (form, entries, selected_device, selected_format, message, pending) = {
+fn render(id: &str) {
+    let (form, entries, devices, selected_device, selected_format, message, pending) = {
         let state = lock_state();
         (
             state.form.clone(),
             state.entry_labels.clone(),
+            state.devices.clone(),
             state.selected_device.clone(),
             state.selected_format.clone(),
             state.message.clone(),
             state.pending.is_some(),
         )
     };
-    let devices = device::get_connected_device_list().await;
-    let viewport = ui::get_render_size().await;
-    let compact = viewport.width != 0 && viewport.width < 520;
-    let root_style = if compact {
-        "box-sizing:border-box;width:100%;padding:14px;font:14px system-ui,sans-serif;color:#192327;background:#f1f5f3;"
-    } else {
-        "box-sizing:border-box;width:100%;max-width:900px;margin:0 auto;padding:24px;font:14px system-ui,sans-serif;color:#192327;background:#f1f5f3;"
-    };
+    let root_style = "box-sizing:border-box;width:100%;max-width:900px;margin:0 auto;padding:clamp(14px,3vw,24px);font:14px system-ui,sans-serif;color:#192327;background:#f1f5f3;";
     let mut root = element(ui::ElementType::Div, None).prop("style", root_style);
     root = root.child(
         element(ui::ElementType::Div, None)
@@ -799,21 +806,22 @@ async fn render(id: &str) {
     let mut sync_controls = element(ui::ElementType::Div, None).prop("style", "display:flex;align-items:end;gap:9px;flex-wrap:wrap;margin-top:18px;padding-top:14px;border-top:1px solid #d4ded9;");
     let mut device_select = element(ui::ElementType::Select, None)
         .prop("id", "select-device")
+        .prop("placeholder", "选择已连接设备")
+        .prop("value", &selected_device)
         .prop("style", "box-sizing:border-box;width:100%;min-width:min(220px,100%);padding:9px 10px;border:1px solid #bdcbc6;border-radius:4px;background:#fff;color:#192327;flex:1;")
         .on(ui::Event::Change, "select-device");
-    device_select = device_select
-        .child(element(ui::ElementType::Option, Some("选择已连接设备")).prop("value", ""));
     for item in &devices {
         device_select = device_select
             .child(element(ui::ElementType::Option, Some(&item.name)).prop("value", &item.addr));
-    }
-    if !selected_device.is_empty() && devices.iter().any(|item| item.addr == selected_device) {
-        device_select = device_select.prop("value", &selected_device);
     }
     sync_controls = sync_controls.child(device_select);
     let unavailable = pending || !devices.iter().any(|item| item.addr == selected_device);
     let disabled = if unavailable { "true" } else { "false" };
     sync_controls = sync_controls
+        .child(
+            button("刷新设备", "refresh-devices", false)
+                .prop("disabled", if pending { "true" } else { "false" }),
+        )
         .child(button("替换所选设备密钥", "sync", true).prop("disabled", disabled))
         .child(button("仅校时", "sync-clock", false).prop("disabled", disabled));
     root = root.child(sync_controls);
