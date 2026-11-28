@@ -1,13 +1,10 @@
 use super::{
-    assets, device, lv, lvx_image_set_scale, lvx_object_align, lvx_object_clear_flag,
-    lvx_object_set_size, lvx_set_hidden, Color, DisplayProfile, Obj, Rect, Viewport, HEADER_WIDTH,
-    STEPS,
+    device, lv, lvx_image_set_scale, lvx_object_align, lvx_object_clear_flag, lvx_object_set_size,
+    lvx_set_hidden, Color, DisplayProfile, Obj, Rect, Viewport, STEPS,
 };
-use aeris_ui::page_indicator::INDICATOR_HEIGHT;
 
 const BOTTOM_GAP: i32 = 6;
-const SHADE_HEIGHT: i32 = 40;
-const SHADE_OPACITY: u32 = 160;
+const SHADE_SIZE: (i32, i32) = bitmap_size(include_bytes!("../../assets/home-footer-fade.bin"));
 const IMAGE_RECOLOR: u32 = 69;
 const IMAGE_RECOLOR_OPA: u32 = 70;
 const BAND_10_PRO_SIZE: (i32, i32) = bitmap_size(include_bytes!("../../assets/edge-10pro.bin"));
@@ -101,12 +98,13 @@ impl Progress {
 
 fn mount_shade(parent: Obj, viewport: Viewport) {
     let bounds = viewport.bounds();
+    let (width, height) = SHADE_SIZE;
     unsafe {
         let shade = lv::image(
             parent,
-            assets::FOOTER_BACKGROUND,
+            b"home-footer-fade.bin\0",
             0,
-            bounds.bottom() - SHADE_HEIGHT,
+            bounds.bottom() - height,
         );
         if shade.is_null() {
             return;
@@ -114,13 +112,8 @@ fn mount_shade(parent: Obj, viewport: Viewport) {
         lvx_object_clear_flag(shade, lv::CLICKABLE | lv::SCROLLABLE);
         lv::style(shade, IMAGE_RECOLOR, Color::Background.resolve());
         lv::style(shade, IMAGE_RECOLOR_OPA, 255);
-        lv::style(shade, lv::OPA, SHADE_OPACITY);
         lv::style(shade, lv::TRANSFORM_PIVOT_X, 0);
         lv::style(shade, lv::TRANSFORM_PIVOT_Y, 0);
-        lvx_image_set_scale(
-            shade,
-            (bounds.w * 256 + HEADER_WIDTH - 1) / HEADER_WIDTH,
-            (SHADE_HEIGHT * 256 + INDICATOR_HEIGHT - 1) / INDICATOR_HEIGHT,
-        );
+        lvx_image_set_scale(shade, (bounds.w * 256 + width - 1) / width, 256);
     }
 }

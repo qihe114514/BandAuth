@@ -37,6 +37,10 @@ pub fn start(root: Obj) -> bool {
         )
         || !register_bitmap(b"edge-rw6.bin", include_bytes!("../assets/edge-rw6.bin"))
         || !register_bitmap(
+            b"home-footer-fade.bin",
+            include_bytes!("../assets/home-footer-fade.bin"),
+        )
+        || !register_bitmap(
             &APP_MARK[..APP_MARK.len() - 1],
             include_bytes!("../assets/bandtotp-mark.bin"),
         )

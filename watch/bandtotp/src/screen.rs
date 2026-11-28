@@ -770,7 +770,7 @@ fn mount_navigation(parent: Obj, layout: NavigationLayout, actions: ScreenAction
     unsafe {
         header::build_secondary(
             bar,
-            ["卡片\0".as_bytes(), "关于\0".as_bytes()],
+            ["验证码\0".as_bytes(), "关于\0".as_bytes()],
             actions.on_back,
             INFO_ICON,
             actions.on_about,
@@ -803,7 +803,7 @@ fn mount_redmi_navigation(parent: Obj, viewport: Viewport, on_action: Callback) 
     if title_label.is_null() {
         return None;
     }
-    set_label(title_label, "卡片");
+    set_label(title_label, "验证码");
     lv::style(title_label, TEXT_ALIGN, 2);
     mount_icon_button(parent, INFO_ICON, safe.right() - 74, safe.y + 6, on_action)?;
     if header.height() != REDMI_HEADER_HEIGHT {
