@@ -9,13 +9,14 @@ use aeris_ui::{
     geometry::{DisplayProfile, Rect, Viewport},
     header::{HEADER_HEIGHT, HEADER_WIDTH},
     page_indicator::FooterLayout,
+    progress_ring::STEPS,
     theme::Color,
 };
 use bandtotp_core::{Entry, Vault, MAX_ENTRIES};
 
 mod band11;
+mod edge;
 mod info;
-mod title_motion;
 
 #[cfg(target_arch = "wasm32")]
 use aeris_ui::devbox::bindings::{
@@ -35,12 +36,12 @@ use crate::brand;
 const ROW_HEIGHT: i32 = 98;
 const ROW_GAP: i32 = 8;
 const LIST_BOTTOM_PADDING: u32 = 18;
+const PROGRESS_LIST_GAP: i32 = 6;
 const LOGO_SIZE: i32 = 52;
 const REDMI_HEADER_HEIGHT: i32 = 108;
 const REDMI_TITLE_Y: i32 = 64;
 const PAD_TOP: u32 = 16;
 const PAD_BOTTOM: u32 = 17;
-const BAR_TRACK: u32 = 0x38262C;
 const TEXT_ALIGN: u32 = 94;
 const NO_CODE: &str = "—";
 const NULL: Obj = core::ptr::null_mut();
@@ -104,7 +105,7 @@ pub struct Screen {
     list: Obj,
     detail: Obj,
     about: Obj,
-    about_title: Obj,
+    shared_header: Option<(Obj, Obj)>,
     about_scroll: Obj,
     build_info: Obj,
     delete_overlay: Obj,
@@ -120,12 +121,13 @@ pub struct Screen {
     detail_code: Obj,
     detail_remaining: Obj,
     detail_message: Obj,
-    detail_progress: DetailProgress,
+    progress: edge::Progress,
     slider: Slider,
     revision: u32,
     detail_index: Option<usize>,
     view: View,
     on_select: Callback,
+    on_about: Callback,
     detail_second: Option<u64>,
 }
 
@@ -135,27 +137,13 @@ struct DetailLabels {
     code: Obj,
     remaining: Obj,
     message: Obj,
-    progress: DetailProgress,
 }
 
-enum DetailProgress {
-    Legacy { fill: Obj, width: i32 },
-    Aeris(device::progress_bar::ProgressBar),
-}
-
-impl DetailProgress {
-    fn set(&mut self, elapsed: u64, period: u64) {
-        match self {
-            Self::Legacy { fill, width } => {
-                let pixels = (u64::from(*width as u32) * elapsed).div_ceil(period) as i32;
-                unsafe { lvx_object_set_size(*fill, pixels.max(1), 5) };
-            }
-            Self::Aeris(bar) => {
-                let steps = u64::from(aeris_ui::progress_ring::STEPS);
-                bar.set((steps * elapsed / period) as u32);
-            }
-        }
-    }
+fn progress_steps(period: u16, unix_ms: Option<u64>) -> u32 {
+    let period_ms = u64::from(period.max(1)) * 1_000;
+    unix_ms.map_or(0, |now| {
+        (now % period_ms * u64::from(STEPS) / period_ms) as u32
+    })
 }
 
 impl Screen {
@@ -177,7 +165,7 @@ impl Screen {
         let safe = viewport.content();
         let main = mount_surface(root, viewport)?;
         let home = mount_surface(main, viewport)?;
-        let (about, about_title, about_scroll) =
+        let (about, about_scroll) =
             info::mount_about(root, viewport, actions.on_back, actions.on_build_info)?;
         let build_info = info::mount_build_info(root, viewport, actions.on_back)?;
         let band11 = viewport == DisplayProfile::BAND_11.viewport;
@@ -189,18 +177,24 @@ impl Screen {
         } else {
             FooterLayout::new(viewport).content_inset as u32
         };
-        let footer_inset = if band11 {
-            footer_inset.max(band11::list_footer_inset(viewport)?)
+        let edge = edge::Art::for_viewport(viewport);
+        let progress_y = edge.area.y;
+        let footer_height = (list_area.bottom() - progress_y + PROGRESS_LIST_GAP) as u32;
+        let list_bottom_padding = (safe_bottom_inset + LIST_BOTTOM_PADDING)
+            .max(footer_inset)
+            .saturating_sub(footer_height);
+        let list_area = Rect::new(
+            list_area.x,
+            list_area.y,
+            list_area.w,
+            progress_y - PROGRESS_LIST_GAP - list_area.y,
+        );
+        let header_bottom = if band11 {
+            band11::mount_home_header(home, viewport)?
         } else {
-            footer_inset
+            navigation.bottom
         };
-        let list_bottom_padding = (safe_bottom_inset + LIST_BOTTOM_PADDING).max(footer_inset);
-        let list_inset = ROW_GAP
-            + if band11 {
-                band11::mount_home_header(home, viewport, actions)?
-            } else {
-                navigation.bottom
-            };
+        let list_inset = header_bottom + ROW_GAP;
         let (detail, labels, delete_overlay, slider) = if band11 {
             let (detail, labels) = band11::mount_detail(root, viewport, actions)?;
             let (delete_overlay, slider) = band11::mount_delete(root, viewport, actions)?;
@@ -226,14 +220,19 @@ impl Screen {
         if notice.is_null() {
             return None;
         }
+        let mut shared_header = None;
         if !band11 {
             if viewport == DisplayProfile::REDMI_WATCH.viewport {
                 mount_redmi_navigation(home, viewport, actions.on_about)?;
                 unsafe { page_indicator::footer_background_in(home, viewport) };
             } else {
-                mount_navigation(main, navigation, actions)?;
+                let header = mount_navigation(root, navigation, actions)?;
+                // Aeris builds three backdrop images before the interactive header controls.
+                let glow = info::mount_glow(header, viewport, 3)?;
+                shared_header = Some((header, glow));
             }
         }
+        let progress = edge::Progress::mount(home, edge)?;
         let screen = Self {
             root,
             main,
@@ -241,7 +240,7 @@ impl Screen {
             list: NULL,
             detail,
             about,
-            about_title,
+            shared_header,
             about_scroll,
             build_info,
             delete_overlay,
@@ -257,12 +256,13 @@ impl Screen {
             detail_code: labels.code,
             detail_remaining: labels.remaining,
             detail_message: labels.message,
-            detail_progress: labels.progress,
+            progress,
             slider,
             revision: u32::MAX,
             detail_index: None,
             view: View::List,
             on_select: actions.on_select,
+            on_about: actions.on_about,
             detail_second: None,
         };
         screen.show_current_page();
@@ -350,23 +350,12 @@ impl Screen {
                 Font::Small24,
             )
         };
-        let progress_width = detail_width - 24;
-        let detail_track = unsafe { lv::background(detail, progress_width, 5, BAR_TRACK, 3) };
-        if !detail_track.is_null() {
-            unsafe { lvx_object_align(detail_track, 1, safe.x + inset + 12, detail_top + 260) };
-        }
-        let detail_progress = if !detail_track.is_null() {
-            unsafe { lv::background(detail_track, 1, 5, Color::Ring.resolve(), 3) }
-        } else {
-            NULL
-        };
         if [
             detail_brand,
             detail_account,
             detail_code,
             detail_remaining,
             detail_message,
-            detail_progress,
         ]
         .iter()
         .any(|object| object.is_null())
@@ -381,10 +370,6 @@ impl Screen {
                 code: detail_code,
                 remaining: detail_remaining,
                 message: detail_message,
-                progress: DetailProgress::Legacy {
-                    fill: detail_progress,
-                    width: progress_width.max(1),
-                },
             },
         ))
     }
@@ -502,6 +487,11 @@ impl Screen {
         set_label(self.notice, message);
         unsafe { lvx_set_hidden(self.notice, u32::from(!vault.is_empty() && !storage_error)) };
         if self.view == View::List {
+            self.progress.set(
+                vault
+                    .first()
+                    .map_or(0, |entry| progress_steps(entry.period, unix_ms)),
+            );
             for (row, entry) in self.row_codes.iter_mut().zip(vault.iter()) {
                 row.update(entry, unix_ms.map(|millis| millis / 1_000));
             }
@@ -517,17 +507,10 @@ impl Screen {
         };
         let second = unix_ms.map(|millis| millis / 1_000);
         if let Some(now) = second.filter(|_| second != self.detail_second) {
-            paint_code(
-                entry,
-                now,
-                self.detail_code,
-                self.detail_remaining,
-                &mut self.detail_progress,
-            );
+            paint_code(entry, now, self.detail_code, self.detail_remaining);
         } else if second.is_none() {
             set_label(self.detail_code, NO_CODE);
             set_label(self.detail_remaining, "等待时间同步");
-            self.detail_progress.set(0, 1);
         }
         self.detail_second = second;
     }
@@ -550,8 +533,8 @@ impl Screen {
         let from_home = self.view == View::List;
         self.view = View::About;
         self.detail_index = None;
-        if from_home {
-            title_motion::enter(self.about_title);
+        if from_home && self.shared_header.is_some() {
+            show_header(true);
         }
         self.show_current_page();
         if from_home && !self.about_scroll.is_null() {
@@ -581,6 +564,9 @@ impl Screen {
     pub fn show_list(&mut self) -> bool {
         if self.view == View::List {
             return false;
+        }
+        if self.shared_header.is_some() && matches!(self.view, View::About | View::BuildInfo) {
+            show_header(false);
         }
         self.view = View::List;
         self.detail_index = None;
@@ -623,19 +609,23 @@ impl Screen {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn settle_animations() {
         header::settle_secondary();
-        title_motion::finish();
         unsafe { device::anim::settle() };
     }
 
     pub fn stop_animations() {
         header::stop_secondary();
-        title_motion::finish();
         unsafe { device::anim::stop() };
     }
 
     fn show_current_page(&self) {
-        if self.view != View::About {
-            title_motion::finish();
+        if let Some((header, glow)) = self.shared_header {
+            unsafe {
+                lvx_set_hidden(
+                    header,
+                    u32::from(!matches!(self.view, View::List | View::About)),
+                );
+                lvx_set_hidden(glow, u32::from(self.view != View::About));
+            }
         }
         let current = match self.view {
             View::List => self.main,
@@ -728,6 +718,13 @@ impl Screen {
             self.row_codes[index].label = code;
             lv::bind(card, self.on_select, index);
         }
+        if self.band11
+            && band11::mount_list_about(list, self.list_area.w, vault.len(), self.on_about)
+                .is_none()
+        {
+            unsafe { lvx_object_delete(list) };
+            return false;
+        }
         self.list = list;
         self.revision = revision;
         true
@@ -762,7 +759,15 @@ fn mount_surface(root: Obj, viewport: Viewport) -> Option<Obj> {
     (!surface.is_null()).then_some(surface)
 }
 
-fn mount_navigation(parent: Obj, layout: NavigationLayout, actions: ScreenActions) -> Option<()> {
+fn show_header(about: bool) {
+    header::show_secondary(about);
+    #[cfg(target_arch = "wasm32")]
+    if unsafe { aeris_ui::devbox::bindings::gallery_prefers_reduced_motion() } {
+        header::settle_secondary();
+    }
+}
+
+fn mount_navigation(parent: Obj, layout: NavigationLayout, actions: ScreenActions) -> Option<Obj> {
     if layout.y > 0 {
         let cap = unsafe {
             lv::background(
@@ -789,7 +794,7 @@ fn mount_navigation(parent: Obj, layout: NavigationLayout, actions: ScreenAction
             actions.on_about,
         );
     }
-    Some(())
+    Some(bar)
 }
 
 fn mount_redmi_navigation(parent: Obj, viewport: Viewport, on_action: Callback) -> Option<()> {
@@ -950,13 +955,7 @@ fn display_issuer<'a>(entry: &'a Entry, mark: &'a str) -> &'a str {
     }
 }
 
-fn paint_code(
-    entry: &Entry,
-    now: u64,
-    code_label: Obj,
-    countdown_label: Obj,
-    progress: &mut DetailProgress,
-) {
+fn paint_code(entry: &Entry, now: u64, code_label: Obj, countdown_label: Obj) {
     let period = u64::from(entry.period.max(1));
     let remaining = period - now % period;
     if let Ok(code) = entry.code(now) {
@@ -974,7 +973,6 @@ fn paint_code(
     cursor += write_decimal(&mut seconds[cursor..], remaining as u32);
     seconds[cursor] = 0;
     unsafe { lvx_label_set_text(countdown_label, seconds.as_ptr()) };
-    progress.set(period - remaining, period);
 }
 
 fn set_label(label: Obj, value: &str) {

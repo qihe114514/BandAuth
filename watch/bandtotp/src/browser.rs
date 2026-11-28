@@ -30,6 +30,12 @@ pub fn start(root: Obj) -> bool {
         return false;
     }
     if !brand::for_each_devbox_logo(register_bitmap)
+        || !register_bitmap(b"edge-11.bin", include_bytes!("../assets/edge-11.bin"))
+        || !register_bitmap(
+            b"edge-10pro.bin",
+            include_bytes!("../assets/edge-10pro.bin"),
+        )
+        || !register_bitmap(b"edge-rw6.bin", include_bytes!("../assets/edge-rw6.bin"))
         || !register_bitmap(
             &APP_MARK[..APP_MARK.len() - 1],
             include_bytes!("../assets/bandtotp-mark.bin"),

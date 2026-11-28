@@ -1,11 +1,11 @@
-use aeris_ui::device::{anim, font, progress_bar::ProgressBar, round_button};
+use aeris_ui::device::{anim, font, round_button};
 
 use super::{
     assets, brand, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_align,
     lvx_object_clear_flag, lvx_object_move_to_index, mount_surface, page_indicator, set_label,
-    Callback, Color, DetailLabels, DetailProgress, Entry, Font, HeaderBar, HeaderOptions,
-    HeaderStyle, Obj, Rect, ScreenActions, Slider, Viewport, DELETE_ICON, HEADER_HEIGHT,
-    HEADER_WIDTH, INFO_ICON, LOGO_SIZE, NO_CODE, ROW_GAP, TEXT_ALIGN,
+    Callback, Color, DetailLabels, Entry, Font, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect,
+    ScreenActions, Slider, Viewport, DELETE_ICON, HEADER_HEIGHT, HEADER_WIDTH, INFO_ICON,
+    LOGO_SIZE, NO_CODE, ROW_GAP, TEXT_ALIGN,
 };
 
 const CARD_HEIGHT: i32 = 106;
@@ -30,21 +30,27 @@ pub(super) fn list_footer_inset(viewport: Viewport) -> Option<u32> {
     Some((viewport.bounds().bottom() - button.y + ROW_GAP) as u32)
 }
 
-pub(super) fn mount_home_header(
-    parent: Obj,
-    viewport: Viewport,
-    actions: ScreenActions,
-) -> Option<i32> {
+pub(super) fn mount_home_header(parent: Obj, viewport: Viewport) -> Option<i32> {
     let top = mount_header(parent, viewport, "验证码")?;
     unsafe { page_indicator::footer_background_in(parent, viewport) };
+    Some(top)
+}
+
+pub(super) fn mount_list_about(
+    parent: Obj,
+    width: i32,
+    entry_count: usize,
+    on_about: Callback,
+) -> Option<()> {
+    let top = entry_count.max(1) as i32 * (CARD_HEIGHT + ROW_GAP);
+    let slot = Rect::new(0, top, width, 78);
     mount_footer_action(
         parent,
-        viewport,
+        slot,
         INFO_ICON,
         round_button::Status::Primary,
-        actions.on_about,
-    )?;
-    Some(top)
+        on_about,
+    )
 }
 
 pub(super) fn mount_detail(
@@ -101,19 +107,9 @@ pub(super) fn mount_detail(
         22,
         2,
     )?;
-    let progress_area = Rect::new(area.x + 12, top + 169, area.w - 24, 6);
-    let bar = unsafe {
-        ProgressBar::new_with_options(
-            parent,
-            progress_area,
-            Color::PrimaryText.resolve(),
-            Color::Ring.resolve(),
-            Default::default(),
-        )
-    }?;
     mount_footer_action(
         parent,
-        viewport,
+        edge_slot(viewport),
         DELETE_ICON,
         round_button::Status::Neutral,
         actions.on_delete,
@@ -126,7 +122,6 @@ pub(super) fn mount_detail(
             code,
             remaining,
             message,
-            progress: DetailProgress::Aeris(bar),
         },
     ))
 }
@@ -285,7 +280,7 @@ fn mount_header(parent: Obj, viewport: Viewport, title: &str) -> Option<i32> {
 
 fn mount_footer_action(
     parent: Obj,
-    viewport: Viewport,
+    slot: Rect,
     icon: &[u8],
     status: round_button::Status,
     on_action: Callback,
@@ -298,7 +293,7 @@ fn mount_footer_action(
         status,
         ..Default::default()
     };
-    let bounds = options.bounds(edge_slot(viewport))?;
+    let bounds = options.bounds(slot)?;
     let face: &[u8] = match (options.theme, options.status) {
         (ButtonTheme::Glass, Primary) => b"round-bottom-glass-accent-v2.bin\0",
         (ButtonTheme::Glass, Neutral) => b"round-bottom-glass-neutral-v2.bin\0",

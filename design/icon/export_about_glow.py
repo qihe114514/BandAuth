@@ -13,8 +13,8 @@ def export():
             across = column / (width - 1)
             blend = (1 - math.cos(math.pi * across)) / 2
             rgb = [round(a + (b - a) * blend) for a, b in zip(rose, amber)]
-            opacity = round(255 * (0.38 + 0.09 * blend) * (1 - depth) ** 1.85)
-            output.extend((*reversed(rgb), opacity))
+            intensity = (0.48 + 0.10 * blend) * (1 - depth) ** 1.7
+            output.extend((*[round(channel * intensity) for channel in reversed(rgb)], 255))
     destination = Path(__file__).resolve().parents[2] / "watch/bandtotp/assets/about-glow.bin"
     destination.write_bytes(output)
 

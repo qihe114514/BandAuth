@@ -1,13 +1,14 @@
 use aeris_ui::{
-    device::{self, assets, font, page, round_button, text_block},
-    header::{HeaderLayout, HeaderProps, HeaderVariant, HEADER_HEIGHT},
+    device::{self, font, page, round_button, text_block},
+    header::HEADER_HEIGHT,
+    Apx,
 };
 
 use super::{
     lv, lvx_image_set_scale, lvx_object_clear_flag, mount_list, mount_surface, page_indicator,
-    set_label, title_motion, Callback, Color, DisplayProfile, Font, FooterLayout, HeaderBar,
-    HeaderOptions, HeaderStyle, Obj, Rect, Viewport, ABOUT_GLOW, APP_MARK, LARGE_APP_MARK, NULL,
-    ROW_GAP, TEXT_ALIGN,
+    set_label, Callback, Color, DisplayProfile, Font, FooterLayout, HeaderBar, HeaderOptions,
+    HeaderStyle, Obj, Rect, Viewport, ABOUT_GLOW, APP_MARK, LARGE_APP_MARK, NULL, ROW_GAP,
+    TEXT_ALIGN,
 };
 
 const APP_NAME: &str = "Band TOTP";
@@ -26,8 +27,8 @@ pub(super) fn mount_about(
     viewport: Viewport,
     on_back: Callback,
     on_build_info: Callback,
-) -> Option<(Obj, Obj, Obj)> {
-    let (surface, area, title) = mount_frame(root, viewport, "关于", on_back, true)?;
+) -> Option<(Obj, Obj)> {
+    let (surface, area) = mount_frame(root, viewport, "关于", on_back, true)?;
     let compact = viewport == DisplayProfile::BAND_11.viewport;
     let credit_height = if compact { 82 } else { ONE_LINE };
     let (content, area, credits_top) = if compact {
@@ -75,9 +76,9 @@ pub(super) fn mount_about(
             options,
         )
     };
-    mount_glow(surface, viewport);
+    mount_glow(surface, viewport, 0)?;
     let scroll = if compact { content } else { NULL };
-    (!button.is_null()).then_some((surface, title, scroll))
+    (!button.is_null()).then_some((surface, scroll))
 }
 
 fn mount_identity(parent: Obj, area: Rect) -> Option<()> {
@@ -95,7 +96,7 @@ fn mount_identity(parent: Obj, area: Rect) -> Option<()> {
 }
 
 fn mount_centered_identity(parent: Obj, area: Rect) -> Option<i32> {
-    mount_mark(parent, LARGE_APP_MARK, (area.w - LARGE_MARK_SIZE) / 2, 0)?;
+    mount_mark(parent, LARGE_APP_MARK, (area.w - LARGE_MARK_SIZE) / 2, 8)?;
     let name = Rect::new(0, 111, area.w, 36);
     let version = Rect::new(0, 151, area.w, 28);
     mount_identity_text(parent, name, version, 2)?;
@@ -111,13 +112,13 @@ fn mount_mark(parent: Obj, asset: &[u8], x: i32, y: i32) -> Option<()> {
     Some(())
 }
 
-fn mount_glow(parent: Obj, viewport: Viewport) {
+pub(super) fn mount_glow(parent: Obj, viewport: Viewport, index: i32) -> Option<Obj> {
     let image = unsafe { lv::image(parent, ABOUT_GLOW, 0, 0) };
     if image.is_null() {
-        return;
+        return None;
     }
     let bounds = viewport.bounds();
-    let height = bounds.h * 46 / 100;
+    let height = bounds.h * 78 / 100;
     lv::style(image, lv::TRANSFORM_PIVOT_X, 0);
     lv::style(image, lv::TRANSFORM_PIVOT_Y, 0);
     unsafe {
@@ -127,17 +128,26 @@ fn mount_glow(parent: Obj, viewport: Viewport) {
             (height * 256 + GLOW_HEIGHT - 1) / GLOW_HEIGHT,
         );
         lvx_object_clear_flag(image, lv::CLICKABLE | lv::SCROLLABLE);
-        super::lvx_object_move_to_index(image, 0);
+        super::lvx_object_move_to_index(image, index);
     }
+    Some(image)
 }
 
-fn mount_about_header(parent: Obj, viewport: Viewport, on_back: Callback) -> Option<(Obj, i32)> {
+fn mount_about_header(parent: Obj, viewport: Viewport, on_back: Callback) -> Option<i32> {
+    if viewport == DisplayProfile::BAND_10_PRO.viewport {
+        return Some(HEADER_HEIGHT);
+    }
     let bounds = viewport.bounds();
     let safe = viewport.content();
     let time = page::clock_bytes();
-    if viewport == DisplayProfile::BAND_11.viewport {
-        let height = 86;
-        let header = unsafe { font::clip(parent, bounds.w, height, 0) }?;
+    let band11 = viewport == DisplayProfile::BAND_11.viewport;
+    let height = if band11 {
+        86
+    } else {
+        super::REDMI_HEADER_HEIGHT
+    };
+    let header = unsafe { font::clip(parent, bounds.w, height, 0) }?;
+    let (top, size) = if band11 {
         let clock = unsafe { font::clip(header, 86, 40, 0) }?;
         unsafe { super::lvx_object_align(clock, 1, (bounds.w - 86) / 2 + 1, 0) };
         for (digit, x, y, angle) in [
@@ -167,11 +177,8 @@ fn mount_about_header(parent: Obj, viewport: Viewport, on_back: Callback) -> Opt
             lv::style(glyph, lv::TRANSFORM_PIVOT_Y, 14);
             lv::style(glyph, TRANSFORM_ROTATION, angle as u32);
         }
-        return Some((header, height));
-    }
-    if viewport == DisplayProfile::REDMI_WATCH.viewport {
-        let height = 108;
-        let header = unsafe { font::clip(parent, bounds.w, height, 0) }?;
+        (34, Apx::from_halves(9))
+    } else {
         unsafe {
             round_button::create(
                 header,
@@ -181,36 +188,31 @@ fn mount_about_header(parent: Obj, viewport: Viewport, on_back: Callback) -> Opt
                 Some(on_back),
                 0,
             )?;
-            let (clock, _) = font::clock(header, &time, [96, 26, bounds.w - 126, 32], 3);
-            return (!clock.is_null()).then_some((header, height));
+            let (clock, _) = font::clock(header, &time, [safe.x, 26, safe.w, 32], 2);
+            if clock.is_null() {
+                return None;
+            }
         }
-    }
-    let layout = HeaderLayout::measure_in(HeaderProps::new("", "", HeaderVariant::Right), safe.w)?;
-    let header = unsafe { font::clip(parent, safe.w, HEADER_HEIGHT, 0) }?;
-    let button = layout.left_button?;
-    let clock = layout.time;
-    unsafe {
-        super::lvx_object_align(header, 1, safe.x, safe.y);
-        let back = lv::round_button_with_style(
+        (super::REDMI_TITLE_Y, Apx::new(4))
+    };
+    let title = unsafe {
+        lv::label(
             header,
-            button.x,
-            button.y,
-            assets::ICON_BACK,
-            lv::RoundButtonStyle::Neutral,
+            "关于\0".as_bytes(),
+            safe.x,
+            top,
+            safe.w,
+            32,
+            Color::Accent.resolve(),
+            Font::Small24,
         )
-        .root;
-        if back.is_null() {
-            return None;
-        }
-        lv::bind(back, on_back, 0);
-        let (clock, _) = font::clock(
-            header,
-            &time,
-            [clock.x + 10, clock.y, clock.w - 20, clock.h],
-            3,
-        );
-        (!clock.is_null()).then_some((header, HEADER_HEIGHT))
+    };
+    if title.is_null() {
+        return None;
     }
+    lv::text_apx_in(title, viewport, safe.w, 32, 2, Font::Small24, size);
+    lv::style(title, TEXT_ALIGN, 2);
+    Some(height)
 }
 
 fn mount_identity_text(parent: Obj, name: Rect, version: Rect, align: u32) -> Option<()> {
@@ -241,7 +243,7 @@ fn mount_identity_text(parent: Obj, name: Rect, version: Rect, align: u32) -> Op
 }
 
 pub(super) fn mount_build_info(root: Obj, viewport: Viewport, on_back: Callback) -> Option<Obj> {
-    let (surface, area, _) = mount_frame(root, viewport, BUILD_INFO, on_back, false)?;
+    let (surface, area) = mount_frame(root, viewport, BUILD_INFO, on_back, false)?;
     let padding = if viewport == DisplayProfile::REDMI_WATCH.viewport {
         FooterLayout::new(viewport).content_inset
     } else {
@@ -274,16 +276,12 @@ fn mount_frame(
     viewport: Viewport,
     title: &str,
     on_back: Callback,
-    animated_title: bool,
-) -> Option<(Obj, Rect, Obj)> {
+    about: bool,
+) -> Option<(Obj, Rect)> {
     let surface = mount_surface(root, viewport)?;
     let band11 = viewport == DisplayProfile::BAND_11.viewport;
-    let (header_height, title_layer) = if animated_title {
-        let (header, height) = mount_about_header(surface, viewport, on_back)?;
-        (
-            height,
-            title_motion::mount(header, viewport, height, title)?,
-        )
+    let header_height = if about {
+        mount_about_header(surface, viewport, on_back)?
     } else {
         let options = HeaderOptions {
             style: HeaderStyle::Navigation,
@@ -292,7 +290,7 @@ fn mount_frame(
         };
         let header =
             unsafe { HeaderBar::new_for_viewport(surface, viewport, title, None, options) }?;
-        (header.height(), NULL)
+        header.height()
     };
     let safe = viewport.content();
     let top = header_height
@@ -323,11 +321,7 @@ fn mount_frame(
             )?;
         }
     }
-    Some((
-        surface,
-        Rect::new(safe.x, top, safe.w, bottom - top),
-        title_layer,
-    ))
+    Some((surface, Rect::new(safe.x, top, safe.w, bottom - top)))
 }
 
 fn text(parent: Obj, area: Rect, title: &str, body: &str) -> Option<Obj> {
