@@ -11,7 +11,7 @@ use super::{
     TEXT_ALIGN,
 };
 
-const APP_NAME: &str = "Band TOTP";
+const APP_NAME: &str = "BandAuth";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BUILD_INFO: &str = "编译信息";
 const ONE_LINE: i32 = 104;

@@ -1,6 +1,6 @@
 [package]
-name = "bandtotp-companion"
-version = "0.1.12"
+name = "bandauth-manager"
+version = "1.0.0"
 edition = "2024"
 
 [lib]

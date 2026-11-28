@@ -1,11 +1,11 @@
 {
-  "name": "Band TOTP",
+  "name": "BandAuth 管理器",
   "icon": "icon.png",
-  "version": "0.1.12",
-  "description": "读取手环的 TOTP 服务，增量导入或批量删除",
+  "version": "1.0.0",
+  "description": "管理 BandAuth 手环验证码与本地密钥",
   "author": "其核",
   "website": "https://abox.run/docs/canopus-dev",
-  "entry": "bandtotp_companion.wasm",
+  "entry": "bandauth_manager.wasm",
   "wasi_version": 3,
   "api_level": 4,
   "permissions": [
@@ -13,5 +13,5 @@
     "canopusconnect.send",
     "canopusconnect.listen"
   ],
-  "additional_files": []
+  "additional_files": ["Lucide-ISC.md", "ATTRIBUTION.md"]
 }

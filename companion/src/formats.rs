@@ -279,7 +279,7 @@ mod tests {
         serde_json::to_string_pretty(&json!({
             "schemaVersion": 4,
             "appVersionCode": 1,
-            "appVersionName": "BandTOTP",
+            "appVersionName": "BandAuth",
             "services": services
         }))
         .map_err(|_| FormatError::invalid())

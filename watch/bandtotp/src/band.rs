@@ -24,7 +24,7 @@ use crate::{
 };
 
 const TICK_MS: u32 = 250;
-const APP_NAME: &core::ffi::CStr = c"BandTOTP";
+const APP_NAME: &core::ffi::CStr = c"BandAuth";
 
 struct Clock {
     last: Option<u32>,
@@ -514,7 +514,7 @@ pub static canopus_module_descriptor: ModuleDescriptorV1 = ModuleDescriptorV1 {
         | FLAG_APP_UNREGISTER_REBOOT_REQUIRED,
     module_id: pack(b"bandtotp"),
     module_version: pack(env!("CARGO_PKG_VERSION").as_bytes()),
-    build_id: pack(concat!("bandtotp-", env!("CARGO_PKG_VERSION")).as_bytes()),
+    build_id: pack(concat!("bandauth-", env!("CARGO_PKG_VERSION")).as_bytes()),
     target_id: pack(canopus_target_private::SELECTED_TARGET_ID.as_bytes()),
     prepare: Some(prepare),
     activate: Some(activate),

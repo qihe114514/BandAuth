@@ -9,7 +9,7 @@ accent = "#FA709A"
 ring = "#FEE140"
 
 [devbox]
-title = "BandTOTP"
+title = "BandAuth"
 manifest = "Cargo.toml"
 features = ["devbox"]
 devices = ["xiaomi-band-10-pro-3.101.043", "xiaomi-band-11-4.100.155", "redmi-watch"]

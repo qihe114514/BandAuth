@@ -15,8 +15,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
-name = "bandtotp-companion"
-version = "0.1.12"
+name = "bandauth-manager"
+version = "1.0.0"
 dependencies = [
  "bandtotp-core",
  "base64",

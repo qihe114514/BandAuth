@@ -1,6 +1,6 @@
-# Band TOTP
+# BandAuth
 
-面向 Canopus 手环的 TOTP 验证码工具，配套 AstroBox 插件用于本地密钥管理。手环使用黑底、玫瑰粉强调色和白色进度条；关于页顶部的粉金渐变延伸至透明标题栏下方。界面根据 Aeris UI 提供的屏幕视口和安全区适配不同设备。
+BandAuth 是面向 Canopus 手环的 TOTP 验证码工具，配套 AstroBox「BandAuth 管理器」插件管理本地密钥。手环使用黑底、玫瑰粉强调色和白色进度条；关于页顶部的粉金渐变延伸至透明标题栏下方。界面根据 Aeris UI 提供的屏幕视口和安全区适配不同设备。
 
 应用图标「砂时」用倾斜的沙漏剪影表示验证码的有效期。查看[图标预览](design/icon/index.html)或[配色来源与导出方法](design/icon/README.md)。
 
@@ -20,7 +20,7 @@
 
 - `core/`：`no_std` TOTP、时钟锚点和设备同步协议。
 - `companion/`：AstroBox WASI 3 插件、自动识别导入与 CanopusConnect 手环管理。
-- `watch/bandtotp/`：Canopus 手环模块、Aeris 原生页面与 DevBox 预览入口。
+- `watch/bandtotp/`：BandAuth Canopus 手环模块、Aeris 原生页面与 DevBox 预览入口。
 
 ## 检查与构建
 

@@ -1,4 +1,4 @@
-# Band TOTP · 砂时
+# BandAuth · 砂时
 
 打开本目录的 `index.html` 查看设计母版，可切换深浅衬底，并排比较 92、54、24 px。`previous.svg` 是留档的旧绿色标记，不参与导出。
 
