@@ -1,9 +1,15 @@
 use super::{
-    device, lv, lvx_object_align, lvx_object_clear_flag, lvx_object_set_size, lvx_set_hidden,
-    DisplayProfile, Obj, Rect, Viewport, STEPS,
+    assets, device, lv, lvx_image_set_scale, lvx_object_align, lvx_object_clear_flag,
+    lvx_object_set_size, lvx_set_hidden, Color, DisplayProfile, Obj, Rect, Viewport, HEADER_WIDTH,
+    STEPS,
 };
+use aeris_ui::page_indicator::INDICATOR_HEIGHT;
 
 const BOTTOM_GAP: i32 = 6;
+const SHADE_HEIGHT: i32 = 40;
+const SHADE_OPACITY: u32 = 80;
+const IMAGE_RECOLOR: u32 = 69;
+const IMAGE_RECOLOR_OPA: u32 = 70;
 const BAND_10_PRO_SIZE: (i32, i32) = bitmap_size(include_bytes!("../../assets/edge-10pro.bin"));
 const BAND_11_SIZE: (i32, i32) = bitmap_size(include_bytes!("../../assets/edge-11.bin"));
 const REDMI_WATCH_SIZE: (i32, i32) = bitmap_size(include_bytes!("../../assets/edge-rw6.bin"));
@@ -16,13 +22,13 @@ const fn bitmap_size(header: &[u8]) -> (i32, i32) {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Art {
+struct Art {
     path: &'static [u8],
     area: Rect,
 }
 
 impl Art {
-    pub fn for_viewport(viewport: Viewport) -> Self {
+    fn for_viewport(viewport: Viewport) -> Self {
         let (path, (width, height)): (&[u8], _) = if viewport == DisplayProfile::BAND_11.viewport {
             (b"edge-11.bin\0", BAND_11_SIZE)
         } else if viewport == DisplayProfile::REDMI_WATCH.viewport {
@@ -50,7 +56,9 @@ pub(super) struct Progress {
 }
 
 impl Progress {
-    pub fn mount(parent: Obj, art: Art) -> Option<Self> {
+    pub fn mount(parent: Obj, viewport: Viewport) -> Option<Self> {
+        mount_shade(parent, viewport);
+        let art = Art::for_viewport(viewport);
         let area = art.area;
         unsafe {
             let root = device::font::clip(parent, area.w, area.h, 0)?;
@@ -88,5 +96,31 @@ impl Progress {
             }
             self.shown = width;
         }
+    }
+}
+
+fn mount_shade(parent: Obj, viewport: Viewport) {
+    let bounds = viewport.bounds();
+    unsafe {
+        let shade = lv::image(
+            parent,
+            assets::FOOTER_BACKGROUND,
+            0,
+            bounds.bottom() - SHADE_HEIGHT,
+        );
+        if shade.is_null() {
+            return;
+        }
+        lvx_object_clear_flag(shade, lv::CLICKABLE | lv::SCROLLABLE);
+        lv::style(shade, IMAGE_RECOLOR, Color::Background.resolve());
+        lv::style(shade, IMAGE_RECOLOR_OPA, 255);
+        lv::style(shade, lv::OPA, SHADE_OPACITY);
+        lv::style(shade, lv::TRANSFORM_PIVOT_X, 0);
+        lv::style(shade, lv::TRANSFORM_PIVOT_Y, 0);
+        lvx_image_set_scale(
+            shade,
+            (bounds.w * 256 + HEADER_WIDTH - 1) / HEADER_WIDTH,
+            (SHADE_HEIGHT * 256 + INDICATOR_HEIGHT - 1) / INDICATOR_HEIGHT,
+        );
     }
 }

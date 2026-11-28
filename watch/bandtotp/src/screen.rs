@@ -171,7 +171,6 @@ impl Screen {
         let navigation = NavigationLayout::new(viewport);
         let list_area = viewport.vertical_content();
         let safe_bottom_inset = (list_area.bottom() - safe.bottom()) as u32;
-        let edge = edge::Art::for_viewport(viewport);
         let list_bottom_padding = safe_bottom_inset + LIST_BOTTOM_PADDING;
         let header_bottom = if band11 {
             band11::mount_home_header(home, viewport)?
@@ -215,7 +214,7 @@ impl Screen {
                 shared_header = Some((header, glow));
             }
         }
-        let progress = edge::Progress::mount(home, edge)?;
+        let progress = edge::Progress::mount(home, viewport)?;
         let screen = Self {
             root,
             main,
