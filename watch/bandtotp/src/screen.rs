@@ -35,9 +35,10 @@ use canopus_target_private::{
 use crate::brand;
 
 const ROW_HEIGHT: i32 = 106;
+const COMPACT_ROW_HEIGHT: i32 = 122;
 const ROW_GAP: i32 = 8;
 const ROW_INSET: i32 = 16;
-const ROW_ICON_SIZE: i32 = 26;
+const COMPACT_ICON_SIZE: i32 = 40;
 const ROW_CODE_END_INSET: i32 = 10;
 const ROW_BACKGROUND: u32 = 0x242424;
 const ROW_TITLE: u32 = 0xB8B8B8;
@@ -239,7 +240,9 @@ impl Screen {
             list_area,
             list_inset,
             list_bottom_padding,
-            row_height: if viewport == DisplayProfile::REDMI_WATCH.viewport {
+            row_height: if band11 {
+                COMPACT_ROW_HEIGHT
+            } else if viewport == DisplayProfile::REDMI_WATCH.viewport {
                 REDMI_CARD_MIN_HEIGHT
             } else {
                 ROW_HEIGHT
@@ -878,11 +881,25 @@ fn mount_row(parent: Obj, area: Rect, entry: &Entry) -> Option<(Obj, Obj)> {
 
     let company = brand::lookup(entry.issuer.as_str());
     let issuer = display_issuer(entry, company.mark);
-    let top = (area.h - ROW_HEIGHT) / 2;
-    let icon_x = area.w - ROW_INSET - ROW_ICON_SIZE;
+    let (logo, text_x, title_y, code_y) = if area.h == COMPACT_ROW_HEIGHT {
+        (
+            Rect::new(ROW_INSET, 10, COMPACT_ICON_SIZE, COMPACT_ICON_SIZE),
+            ROW_INSET,
+            49,
+            75,
+        )
+    } else {
+        let top = (area.h - ROW_HEIGHT) / 2;
+        (
+            Rect::new(ROW_INSET, (area.h - LOGO_SIZE) / 2, LOGO_SIZE, LOGO_SIZE),
+            ROW_INSET + LOGO_SIZE + 16,
+            top + 16,
+            top + 48,
+        )
+    };
     row_label(
         card,
-        Rect::new(ROW_INSET, top + 16, icon_x - ROW_INSET - 8, 32),
+        Rect::new(text_x, title_y, area.w - text_x - ROW_INSET, 32),
         issuer,
         ROW_TITLE,
         Font::Medium24,
@@ -891,19 +908,14 @@ fn mount_row(parent: Obj, area: Rect, entry: &Entry) -> Option<(Obj, Obj)> {
     )?;
     let code = row_label(
         card,
-        Rect::new(
-            ROW_INSET,
-            top + 48,
-            area.w - ROW_INSET - ROW_CODE_END_INSET,
-            42,
-        ),
+        Rect::new(text_x, code_y, area.w - text_x - ROW_CODE_END_INSET, 42),
         NO_CODE,
         ROW_CODE,
         Font::Demibold32,
         28,
         1,
     )?;
-    mount_logo(card, company, issuer, icon_x, top + 17)?;
+    mount_logo(card, company, issuer, logo)?;
     Some((card, code))
 }
 
@@ -927,10 +939,10 @@ fn row_label(
     Some(label)
 }
 
-fn mount_logo(card: Obj, brand: brand::Brand, issuer: &str, x: i32, y: i32) -> Option<()> {
-    let inset = (LOGO_SIZE - ROW_ICON_SIZE) / 2;
+fn mount_logo(card: Obj, brand: brand::Brand, issuer: &str, area: Rect) -> Option<()> {
+    let inset = (LOGO_SIZE - area.w) / 2;
     let logo = brand.logo_path.map_or(NULL, |path| unsafe {
-        lv::image(card, path, x - inset, y - inset)
+        lv::image(card, path, area.x - inset, area.y - inset)
     });
     if logo.is_null() {
         let initial = issuer
@@ -939,15 +951,15 @@ fn mount_logo(card: Obj, brand: brand::Brand, issuer: &str, x: i32, y: i32) -> O
             .map_or(brand.mark, |letter| &issuer[..letter.len_utf8()]);
         row_label(
             card,
-            Rect::new(x, y, ROW_ICON_SIZE, 30),
+            Rect::new(area.x, area.y + (area.h - 36) / 2, area.w, 36),
             initial,
             ROW_TITLE,
-            Font::Medium24,
-            22,
+            Font::Medium28,
+            28,
             2,
         )?;
     } else {
-        let scale = ROW_ICON_SIZE * 256 / LOGO_SIZE;
+        let scale = (area.w * 256 + LOGO_SIZE / 2) / LOGO_SIZE;
         unsafe {
             lvx_image_set_scale(logo, scale, scale);
             lvx_object_clear_flag(logo, lv::CLICKABLE | lv::SCROLLABLE);
