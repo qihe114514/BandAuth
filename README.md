@@ -2,6 +2,8 @@
 
 面向 Canopus 手环的 TOTP 验证码工具，配套 AstroBox 插件用于本地密钥管理。手环界面遵循参考图的黑底与绿色强调色，并根据 Aeris UI 提供的屏幕视口和安全区适配不同设备。
 
+应用图标「刻钥」将时间指针嵌入钥匙的圆头，使用墨蓝玻璃底片。查看[交互设计稿](design/icon/index.html)或[图标规格与导出方法](design/icon/README.md)。
+
 ## 功能
 
 - 生成标准 TOTP（SHA-1、SHA-256、SHA-512；6 位或 8 位；自定义周期）和 Steam 验证码。
