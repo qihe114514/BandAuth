@@ -7,7 +7,7 @@ use aeris_ui::page_indicator::INDICATOR_HEIGHT;
 
 const BOTTOM_GAP: i32 = 6;
 const SHADE_HEIGHT: i32 = 40;
-const SHADE_OPACITY: u32 = 96;
+const SHADE_OPACITY: u32 = 160;
 const IMAGE_RECOLOR: u32 = 69;
 const IMAGE_RECOLOR_OPA: u32 = 70;
 const BAND_10_PRO_SIZE: (i32, i32) = bitmap_size(include_bytes!("../../assets/edge-10pro.bin"));
