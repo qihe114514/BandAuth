@@ -2,9 +2,14 @@ use aeris_ui::{
     theme::{self, BitmapRole, ButtonTheme, Color, SliderArt},
     theme_asset_decoder::{self as decoder, BLOCK_SIZE},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fmt::Write, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    fs,
+    path::Path,
+};
 
 use super::{Resolved, Result, UNSET};
 
@@ -20,6 +25,29 @@ struct Entry {
 struct Manifest {
     values: Vec<u32>,
     bitmaps: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Selection {
+    common: Vec<String>,
+    targets: BTreeMap<String, Vec<String>>,
+}
+
+impl Selection {
+    pub(super) fn for_target(self, target: &str) -> Result<BTreeSet<String>> {
+        let device = self
+            .targets
+            .get(target)
+            .ok_or_else(|| format!("未配置位图目标 {target}"))?;
+        let mut names = BTreeSet::new();
+        for key in self.common.into_iter().chain(device.iter().cloned()) {
+            if !names.insert(key.clone()) {
+                return Err(format!("重复的位图选择 {key}").into());
+            }
+        }
+        Ok(names)
+    }
 }
 
 fn solid(pixels: &mut [[u8; 4]], color: u32, opacity: u8) {
@@ -153,7 +181,12 @@ fn rust_theme(theme: &Resolved, bitmaps: &[Entry]) -> String {
     source
 }
 
-pub(super) fn compile(theme: &Resolved, target: &str, output: &Path) -> Result<Vec<String>> {
+pub(super) fn compile(
+    theme: &Resolved,
+    target: &str,
+    output: &Path,
+    mut requested: Option<BTreeSet<String>>,
+) -> Result<Vec<String>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../aeris-ui/assets");
     let mut sources = fs::read_dir(root)?.collect::<std::io::Result<Vec<_>>>()?;
     sources.sort_unstable_by_key(|entry| entry.file_name());
@@ -174,8 +207,23 @@ pub(super) fn compile(theme: &Resolved, target: &str, output: &Path) -> Result<V
         let mut roles = BitmapRole::ALL
             .into_iter()
             .filter(|role| role.is_builtin(&logical))
-            .peekable();
-        if roles.peek().is_none() {
+            .filter(|role| {
+                requested
+                    .as_mut()
+                    .is_none_or(|names| names.remove(&format!("{logical}:{role:?}")))
+            })
+            .map(Some)
+            .collect::<Vec<_>>();
+        if requested
+            .as_mut()
+            .is_some_and(|names| names.remove(&logical))
+        {
+            if roles.contains(&Some(BitmapRole::Default)) {
+                return Err(format!("{logical} 不能同时选择原图和 Default 角色").into());
+            }
+            roles.push(None);
+        }
+        if roles.is_empty() {
             continue;
         }
         let packed = fs::read(source.path())?;
@@ -202,7 +250,9 @@ pub(super) fn compile(theme: &Resolved, target: &str, output: &Path) -> Result<V
         }
         for role in roles {
             let mut data = raw.clone();
-            paint(&logical, role, theme, data[12..].as_chunks_mut::<4>().0);
+            if let Some(role) = role {
+                paint(&logical, role, theme, data[12..].as_chunks_mut::<4>().0);
+            }
             let hash = Sha256::digest(&data);
             let digest = hash[..16].iter().fold(String::new(), |mut s, byte| {
                 write!(s, "{byte:02x}").unwrap();
@@ -214,11 +264,18 @@ pub(super) fn compile(theme: &Resolved, target: &str, output: &Path) -> Result<V
             }
             bitmaps.push(Entry {
                 logical: logical.clone(),
-                role: role as u8,
+                role: role.unwrap_or(BitmapRole::Default) as u8,
                 file,
                 size: data.len(),
             });
         }
+    }
+    if let Some(missing) = requested.filter(|names| !names.is_empty()) {
+        return Err(format!(
+            "主题位图白名单包含未匹配项: {}",
+            missing.into_iter().collect::<Vec<_>>().join(", ")
+        )
+        .into());
     }
     bitmaps.sort_unstable_by(|a, b| a.logical.cmp(&b.logical).then_with(|| a.role.cmp(&b.role)));
     fs::write(output.join("aeris_theme.rs"), rust_theme(theme, &bitmaps))?;
@@ -245,4 +302,74 @@ pub(super) fn compile(theme: &Resolved, target: &str, output: &Path) -> Result<V
         serde_json::to_vec(&Manifest { values, bitmaps })?,
     )?;
     Ok(files.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compile, Selection};
+    use crate::{resolve, Settings};
+    use std::{collections::BTreeSet, env, fs, process};
+
+    #[test]
+    fn selection_combines_common_and_target_bitmaps() {
+        let selection: Selection = toml::from_str(
+            r#"
+                common = ["header-background.bin:Background"]
+                [targets]
+                watch = ["round-standard-glass-neutral-v2.bin"]
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            selection.for_target("watch").unwrap(),
+            BTreeSet::from([
+                "header-background.bin:Background".to_owned(),
+                "round-standard-glass-neutral-v2.bin".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
+    fn selection_rejects_duplicate_and_unknown_targets() {
+        let duplicate: Selection = toml::from_str(
+            r#"
+                common = ["same.bin"]
+                [targets]
+                watch = ["same.bin"]
+            "#,
+        )
+        .unwrap();
+        assert!(duplicate.for_target("watch").is_err());
+
+        let missing_target: Selection = toml::from_str(
+            r#"
+                common = []
+                [targets]
+                watch = []
+            "#,
+        )
+        .unwrap();
+        assert!(missing_target.for_target("other").is_err());
+    }
+
+    #[test]
+    fn compile_rejects_raw_and_default_for_the_same_bitmap() {
+        let theme = resolve(Settings::default()).unwrap();
+        let output = env::temp_dir().join(format!("aeris-bitmap-conflict-{}", process::id()));
+        fs::create_dir(&output).unwrap();
+        let selection = BTreeSet::from([
+            "timer-ring-detail-0.bin".to_owned(),
+            "timer-ring-detail-0.bin:Default".to_owned(),
+        ]);
+        let result = compile(&theme, "preview", &output, Some(selection));
+        let emitted_manifest = output.join("manifest.json").exists();
+        fs::remove_dir_all(&output).unwrap();
+
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("不能同时选择原图和 Default 角色"));
+        assert!(!emitted_manifest);
+    }
 }

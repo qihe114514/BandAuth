@@ -48,6 +48,8 @@ cd watch/bandtotp
 ./build-release.sh band11
 ```
 
+发布构建仅打包 `watch/bandtotp/aeris-bitmaps.toml` 中按设备列出的 Aeris 位图，不在 ELF 中嵌入库存素材。列表中不带后缀的条目使用原始像素，带 `:角色` 的条目在构建时着色。修改原生页面所用的组件或按钮样式时，请同步更新列表；DevBox 不受此列表限制。
+
 主题色和 Band 10 Pro、Band 11、REDMI Watch 6 的预览配置集中在 `watch/bandtotp/aeris.config.toml`。按 [Aeris DevBox 文档](watch/bandtotp/vendor/aeris-ui/devbox/README.md)准备工具链。启动器和项目使用同一 [Aeris UI 修订](watch/bandtotp/vendor/aeris-ui/UPSTREAM.md)，在仓库根目录运行：
 
 ```bash

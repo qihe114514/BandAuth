@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "bandtotp"
-version = "1.0.5"
-version_code = 40
+version = "1.0.6"
+version_code = 41
 kind = "target"
 language = "rust"
 lifecycle = "resident-after-activation"
@@ -22,7 +22,6 @@ files = [
     "assets/edge-11.bin",
     "assets/home-footer-fade.bin",
     "assets/Lucide-ISC.md",
-    "assets/bandtotp-mark.bin",
     "assets/bandtotp-mark-large.bin",
     "assets/brands/ATTRIBUTION.md",
     "assets/info.bin",

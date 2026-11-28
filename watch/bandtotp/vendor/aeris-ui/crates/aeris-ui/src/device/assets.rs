@@ -177,7 +177,12 @@ macro_rules! asset {
     };
 }
 
-pub const ALL: &[(&str, &[u8])] = &[
+const PACKAGED_BITMAPS: bool = !cfg!(any(test, target_arch = "wasm32"))
+    && option_env!("AERIS_PACKAGED_BITMAPS").is_some();
+
+pub const ALL: &[(&str, &[u8])] = if PACKAGED_BITMAPS { &[] } else { STOCK };
+
+const STOCK: &[(&str, &[u8])] = &[
     #[cfg(any(feature = "band-11", target_os = "emscripten"))]
     asset!("band11-caret-right.bin", "band11-caret-right.bin"),
     #[cfg(any(feature = "band-11", target_os = "emscripten"))]
@@ -606,7 +611,7 @@ pub(super) fn themed_slide_glass<'a>(
     accent: &crate::theme::AccentButton,
     name: &'a mut [u8; b"band11-slide-glass-000000.bin\0".len()],
 ) -> Option<&'a [u8]> {
-    const PACKED: &[u8] = include_bytes!("../../assets/band11-slide-glass.bin.lz4");
+    let (_, packed) = ALL.iter().find(|(name, _)| *name == "band11-slide-glass.bin")?;
     *name = *b"band11-slide-glass-000000.bin\0";
     for (index, &channel) in accent.fill.to_be_bytes()[1..].iter().enumerate() {
         let start = b"band11-slide-glass-".len() + index * 2;
@@ -619,7 +624,7 @@ pub(super) fn themed_slide_glass<'a>(
         return None;
     }
     let path = core::str::from_utf8(&name[..name.len() - 1]).ok()?;
-    if !ensure_transformed(ctx, path, PACKED, |pixels| {
+    if !ensure_transformed(ctx, path, packed, |pixels| {
         accent.tint_pixels(pixels, BAND11_SLIDE_GLASS_RGB);
     }) {
         return None;
@@ -630,7 +635,7 @@ pub(super) fn themed_slide_glass<'a>(
 #[cfg(not(target_arch = "wasm32"))]
 pub fn ensure() -> bool {
     let Some(theme) = theme::compiled() else {
-        return ensure_files(ALL);
+        return !PACKAGED_BITMAPS && ensure_files(ALL);
     };
     let ctx = context();
     if ctx.is_null() || !theme.bitmaps.iter().all(|bitmap| {

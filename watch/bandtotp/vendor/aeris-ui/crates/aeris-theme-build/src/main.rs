@@ -206,9 +206,10 @@ fn main() -> Result<()> {
         }
         [command, target, output] if command == "compile" => {
             let theme = resolve(serde_json::from_reader(io::stdin().lock())?)?;
-            bitmaps::compile(&theme, target, Path::new(output))?;
+            bitmaps::compile(&theme, target, Path::new(output), None)?;
         }
-        [command, target, config, manifest, staged, output] if command == "package" => {
+        [command, target, config, manifest, staged, output, allowlist @ ..]
+            if command == "package" && allowlist.len() <= 1 => {
             #[derive(Deserialize)]
             struct Config {
                 #[serde(default)]
@@ -218,7 +219,14 @@ fn main() -> Result<()> {
             let theme = resolve(config.theme)?;
             let staged = Path::new(staged);
             let output = Path::new(output);
-            let files = bitmaps::compile(&theme, target, output)?;
+            let selection = allowlist
+                .first()
+                .map(|path| {
+                    let selection = toml::from_str::<bitmaps::Selection>(&fs::read_to_string(path)?)?;
+                    selection.for_target(target)
+                })
+                .transpose()?;
+            let files = bitmaps::compile(&theme, target, output, selection)?;
             let mut manifest: toml::Value = toml::from_str(&fs::read_to_string(manifest)?)?;
             let resources = manifest.as_table_mut().ok_or("无效 Canopus 清单")?
                 .entry("resources").or_insert_with(|| toml::Value::Table(Default::default()));
@@ -231,7 +239,7 @@ fn main() -> Result<()> {
             }
             fs::write(staged, toml::to_string(&manifest)?)?;
         }
-        _ => return Err("用法：aeris-theme-build palette | compile TARGET OUT | package TARGET CONFIG MANIFEST STAGED OUT".into()),
+        _ => return Err("用法：aeris-theme-build palette | compile TARGET OUT | package TARGET CONFIG MANIFEST STAGED OUT [BITMAPS]".into()),
     }
     Ok(())
 }
