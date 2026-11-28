@@ -9,7 +9,7 @@ use canopus_abi::{
     FLAG_HAS_NATIVE_APP, FLAG_NATIVE_APP_STANDALONE, FLAG_REGISTERS_LAUNCHER_ENTRY,
     FLAG_REQUIRES_UI_DISPATCHER, SVC_CONNECT, SVC_FS, SVC_TIME,
 };
-use canopus_runtime::{connect, launcher};
+use canopus_runtime::{connect, fs, launcher};
 use canopus_target_private::{activity_finish, firmware_page_descriptor, lvx_event_get_user_data};
 use core::{
     cell::RefCell,
@@ -461,10 +461,19 @@ extern "C" fn publish(ctx: *const ContextV1, stage: u32) -> i32 {
                 (*page).on_ui_destroy = destroy as *const () as Obj;
             }
             let pages = [page.cast::<c_void>()];
+            let mut icon_path = [0; 96];
+            let icon = match fs::resolve_data_path(
+                ctx.cast(),
+                "bandtotp-mark-large.bin",
+                &mut icon_path[..95],
+            ) {
+                Ok(_) => icon_path.as_ptr().cast(),
+                Err(_) => null(),
+            };
             let entry = AppEntryV1 {
                 struct_size: size_of::<AppEntryV1>() as u32,
                 label: APP_NAME.as_ptr(),
-                icon: null(),
+                icon,
                 pages: pages.as_ptr(),
                 page_count: pages.len() as u32,
             };

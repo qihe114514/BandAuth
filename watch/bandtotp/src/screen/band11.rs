@@ -107,7 +107,7 @@ pub(super) fn mount_detail(
             parent,
             progress_area,
             Color::PrimaryText.resolve(),
-            Color::Accent.resolve(),
+            Color::Ring.resolve(),
             Default::default(),
         )
     }?;

@@ -9,7 +9,7 @@ use aeris_ui::{
     geometry::{DisplayProfile, Rect, Viewport},
     header::{HEADER_HEIGHT, HEADER_WIDTH},
     page_indicator::FooterLayout,
-    theme::{ButtonTheme, Color, Rgb},
+    theme::Color,
 };
 use bandtotp_core::{Entry, Vault, MAX_ENTRIES};
 
@@ -40,10 +40,7 @@ const REDMI_HEADER_HEIGHT: i32 = 108;
 const REDMI_TITLE_Y: i32 = 64;
 const PAD_TOP: u32 = 16;
 const PAD_BOTTOM: u32 = 17;
-const BAR_TRACK: u32 = 0x29352F;
-const TICK_COLOR: u32 = 0x00E3A4;
-const WHITE: u32 = 0xFFFFFF;
-const MUTED: u32 = 0xAAAAAA;
+const BAR_TRACK: u32 = 0x38262C;
 const TEXT_ALIGN: u32 = 94;
 const NO_CODE: &str = "—";
 const NULL: Obj = core::ptr::null_mut();
@@ -53,6 +50,7 @@ pub(crate) const INFO_ICON: &[u8] = b"info.bin\0";
 pub(crate) const DELETE_ICON: &[u8] = b"trash-2.bin\0";
 pub(crate) const APP_MARK: &[u8] = b"bandtotp-mark.bin\0";
 pub(crate) const LARGE_APP_MARK: &[u8] = b"bandtotp-mark-large.bin\0";
+pub(crate) const ABOUT_GLOW: &[u8] = b"about-glow.bin\0";
 
 #[derive(Clone, Copy)]
 pub struct ScreenActions {
@@ -221,7 +219,7 @@ impl Screen {
                 list_inset + 14,
                 safe.w - 24,
                 72,
-                MUTED,
+                Color::SecondaryText.resolve(),
                 Font::Small24,
             )
         };
@@ -307,7 +305,7 @@ impl Screen {
                 detail_top + 47,
                 detail_width,
                 32,
-                MUTED,
+                Color::SecondaryText.resolve(),
                 Font::Small24,
             )
         };
@@ -324,7 +322,7 @@ impl Screen {
                 detail_top + 108,
                 detail_width,
                 58,
-                WHITE,
+                Color::PrimaryText.resolve(),
                 code_font,
             )
         };
@@ -348,7 +346,7 @@ impl Screen {
                 detail_top + 214,
                 detail_width,
                 34,
-                MUTED,
+                Color::SecondaryText.resolve(),
                 Font::Small24,
             )
         };
@@ -358,7 +356,7 @@ impl Screen {
             unsafe { lvx_object_align(detail_track, 1, safe.x + inset + 12, detail_top + 260) };
         }
         let detail_progress = if !detail_track.is_null() {
-            unsafe { lv::background(detail_track, 1, 5, TICK_COLOR, 3) }
+            unsafe { lv::background(detail_track, 1, 5, Color::Ring.resolve(), 3) }
         } else {
             NULL
         };
@@ -413,7 +411,7 @@ impl Screen {
                 delete_top + 40,
                 safe.w - 24,
                 64,
-                WHITE,
+                Color::PrimaryText.resolve(),
                 Font::Medium24,
             )
         };
@@ -426,7 +424,7 @@ impl Screen {
                 delete_top + 112,
                 safe.w - 24,
                 56,
-                MUTED,
+                Color::SecondaryText.resolve(),
                 Font::Small24,
             )
         };
@@ -440,7 +438,7 @@ impl Screen {
                 note_detail_area.y,
                 note_detail_area.w,
                 note_detail_area.h,
-                MUTED,
+                Color::SecondaryText.resolve(),
                 Font::Small24,
             )
         };
@@ -466,7 +464,7 @@ impl Screen {
                         area.y,
                         area.w,
                         area.h,
-                        WHITE,
+                        Color::PrimaryText.resolve(),
                         Font::Small24,
                     );
                     set_label(label, "滑动删除");
@@ -709,14 +707,14 @@ impl Screen {
                 card,
                 Rect::new(text_x, 15, text_width, 38),
                 issuer,
-                WHITE,
+                Color::PrimaryText.resolve(),
                 title_font,
             );
             let code = row_label(
                 card,
                 Rect::new(text_x, 55, text_width, 34),
                 NO_CODE,
-                MUTED,
+                Color::SecondaryText.resolve(),
                 Font::Small24,
             );
             if title.is_null() || code.is_null() {
@@ -736,15 +734,7 @@ impl Screen {
     }
 }
 
-pub fn apply_theme() {
-    let colors = [
-        Rgb::parse(b"#000000"),
-        Rgb::parse(b"#FFFFFF"),
-        Rgb::parse(b"#AAAAAA"),
-        Rgb::parse(b"#00E3A4"),
-    ];
-    aeris_ui::theme::apply(ButtonTheme::Glass, colors);
-}
+include!(concat!(env!("OUT_DIR"), "/aeris_theme.rs"));
 
 struct NavigationLayout {
     x: i32,
@@ -942,7 +932,7 @@ fn mount_logo(card: Obj, brand: brand::Brand, issuer: &str, x: i32) {
                 (ROW_HEIGHT - 30) / 2,
                 LOGO_SIZE,
                 34,
-                WHITE,
+                Color::PrimaryText.resolve(),
                 Font::Medium24,
             )
         };

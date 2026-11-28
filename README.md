@@ -1,6 +1,6 @@
 # Band TOTP
 
-面向 Canopus 手环的 TOTP 验证码工具，配套 AstroBox 插件用于本地密钥管理。手环界面遵循参考图的黑底与绿色强调色，并根据 Aeris UI 提供的屏幕视口和安全区适配不同设备。
+面向 Canopus 手环的 TOTP 验证码工具，配套 AstroBox 插件用于本地密钥管理。手环使用黑底、玫瑰粉强调色和琥珀色进度条，关于页顶部从暖色渐隐到黑底，并根据 Aeris UI 提供的屏幕视口和安全区适配不同设备。
 
 应用图标「砂时」用倾斜的沙漏剪影表示验证码的有效期。查看[图标预览](design/icon/index.html)或[配色来源与导出方法](design/icon/README.md)。
 
@@ -38,6 +38,6 @@ cargo test --manifest-path companion/Cargo.toml --target $hostTarget
 cargo build --manifest-path companion/Cargo.toml --target wasm32-wasip2 --release
 ```
 
-手环需在配置好匹配 Canopus SDK 与目标私有依赖的环境中，通过 `canopus package --build` 构建发布包。Aeris DevBox 使用 `watch/bandtotp/devbox.json` 中的 Band 10 Pro、Band 11 和 REDMI Watch 6 屏幕 profile 共用页面源码；启动器和 Emscripten 工具链需按 [Aeris DevBox 文档](https://abox.run/docs/canopus-dev/devbox)安装。当前 Canopus SDK 的 target-private 原生页面后端尚未包含 REDMI Watch 6，因此 RW6 先支持 DevBox UI 预览，不生成原生发布包。
+手环需在配置好匹配 Canopus SDK 与目标私有依赖的环境中，通过 `canopus package --build` 构建发布包。主题色和 Band 10 Pro、Band 11、REDMI Watch 6 的预览配置集中在 `watch/bandtotp/aeris.config.toml`；启动器和 Emscripten 工具链需按 [Aeris DevBox 文档](https://abox.run/docs/canopus-dev/devbox)安装。当前 Canopus SDK 的 target-private 原生页面后端尚未包含 REDMI Watch 6，因此 RW6 先支持 DevBox UI 预览，不生成原生发布包。
 
 **当前原生设备范围：** Xiaomi Band 10 Pro `3.101.043`、Band 11 `4.100.155`。REDMI Watch 6 `3.100.043` 当前仅用于 DevBox UI 预览。原生页面注册和密钥同步需要在 DevBox / Mirage / 真机上进一步验证；源码构建本身不能证明设备固件行为。

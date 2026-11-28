@@ -1,4 +1,4 @@
-use std::{env, fs};
+use std::{env, fs, path::PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=Canopus.toml");
@@ -21,4 +21,57 @@ fn main() {
     println!("cargo:rustc-env=BANDTOTP_CANOPUS_ABI={abi}");
     println!("cargo:rustc-env=BANDTOTP_BUILD_PROFILE={profile}");
     println!("cargo:rustc-env=BANDTOTP_BUILD_TARGET={target}");
+    write_theme();
+}
+
+fn write_theme() {
+    const CONFIG: &str = "aeris.config.toml";
+    const COLOR_KEYS: [&str; 9] = [
+        "background",
+        "primary_text",
+        "secondary_text",
+        "accent",
+        "switch",
+        "error",
+        "ring",
+        "success",
+        "warning",
+    ];
+    println!("cargo:rerun-if-changed={CONFIG}");
+    let config: toml::Table = fs::read_to_string(CONFIG)
+        .expect("read Aeris configuration")
+        .parse()
+        .expect("parse Aeris configuration");
+    let theme = &config["theme"];
+    let style = match theme["button_style"].as_str() {
+        Some("glass") => "Glass",
+        Some("flat") => "Normal",
+        _ => panic!("{CONFIG}: button_style must be glass or flat"),
+    };
+    let mut palette = COLOR_KEYS.map(|_| String::from("None"));
+    if let Some(colors) = theme.get("colors") {
+        for (key, value) in colors.as_table().expect("theme.colors must be a table") {
+            let index = COLOR_KEYS
+                .iter()
+                .position(|name| name == key)
+                .unwrap_or_else(|| panic!("{CONFIG}: unknown theme color {key}"));
+            let hex = value.as_str().unwrap_or_default();
+            assert!(
+                hex.len() == 7
+                    && hex.starts_with('#')
+                    && hex.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit),
+                "{CONFIG}: theme.colors.{key} must use #RRGGBB"
+            );
+            palette[index] = format!("theme::Rgb::parse(b{hex:?})");
+        }
+    }
+    let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
+    fs::write(
+        output.join("aeris_theme.rs"),
+        format!(
+            "pub fn apply_theme() {{\n    use aeris_ui::theme::{{self, ButtonTheme}};\n    theme::apply_palette(ButtonTheme::{style}, [{}]);\n}}\n",
+            palette.join(", ")
+        ),
+    )
+    .expect("write Aeris theme");
 }
