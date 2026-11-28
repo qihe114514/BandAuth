@@ -1,131 +1,59 @@
 <!doctype html>
 <html lang="zh-CN">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Band TOTP 刻钥</title>
-<style>
-  * { box-sizing: border-box }
-  :root { color-scheme: light; font-family: -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; color: #19221f; background: #fafaf7 }
-  body { margin: 0 }
-  h1,h2,h3,p,figure,fieldset,legend { margin: 0 }
-  a { color: inherit; text-underline-offset: .22em }
-  a:focus-visible, input:focus-visible + span { outline: 2px solid #2366a0; outline-offset: 4px }
-  ::selection { color: #102238; background: #c5e6ed }
-  .wrap { max-width: 1200px; margin: auto; padding-inline: 5% }
-  header,footer { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-block: 21px; font-size: 14px }
-  header b { font-size: 20px } header b i { font-family: Georgia,serif; font-weight: 400 }
-  nav { display: flex; gap: 22px } nav a { text-decoration: none } nav a:hover { text-decoration: underline }
-  .plate { background: #e6e9e6; color: #19221f }
-  .plate[data-ground="dark"] { background: #171d20; color: #edf2ee }
-  .stage { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 26px; min-height: 370px; padding-block: 40px }
-  h1 { font-family: "Songti SC","STSong","Noto Serif CJK SC",serif; font-size: 76px; font-weight: 600; line-height: 1.2 }
-  .stage p { margin-top: 10px; font-size: 16px } .stage aside { align-self: end; justify-self: end; font-size: 14px; line-height: 1.7 }
-  .stage aside em { display: block; font: italic 24px Georgia,serif }
-  .toolbar { display: flex; gap: 14px 35px; flex-wrap: wrap; align-items: baseline; padding-block: 15px; font-size: 14px }
-  fieldset { border: 0; padding: 0; min-width: 0; display: flex; align-items: center; gap: 3px } legend { float: left; margin-right: 12px; color: #49554f; line-height: 32px }
-  .option { position: relative; cursor: pointer } .option input { position: absolute; opacity: 0; width: 1px; height: 1px }
-  .option span { display: block; padding: 6px 11px; line-height: 20px; border-radius: 3px } .option:hover span { background: #e5e9e5 }
-  .option input:checked + span { background: #243730; color: white }
-  section { padding-block: 56px } .intro, .notes { display: grid; grid-template-columns: 1fr 1.65fr; column-gap: 6% }
-  h2 { font-size: 32px; line-height: 1.3; margin-bottom: 15px } h3 { font-size: 17px; margin-bottom: 6px }
-  .prose, .notes dd, .material p { font-size: 16px; line-height: 1.85; max-width: 47em }
-  .prose p + p { margin-top: 12px } .tint { background: #eef1ef }
-  .materials { display: grid; grid-template-columns: repeat(4,1fr); gap: 26px; margin-top: 30px }
-  .swatch { height: 58px; margin-bottom: 12px; background: var(--swatch) }
-  .material code { font-size: 13px } .material p { margin-top: 6px; font-size: 14px }
-  .proof { display: flex; flex-wrap: wrap; align-items: end; gap: 32px 45px; margin: 26px 0 18px }
-  .proof figure { display: grid; justify-items: start; gap: 9px } figcaption { font-size: 14px; line-height: 1.6 }
-  dl { margin: 0 } .notes dl > div { padding: 13px 0; border-top: 1px solid #c7ceca }
-  .notes dt { font-weight: 650; margin-bottom: 3px } .notes dd { margin: 0 } footer { border-top: 1px solid #c7ceca; flex-wrap: wrap }
-  .mark { --size: 284px; width: var(--size); height: var(--size); font-size: calc(var(--size) / 100); position: relative; isolation: isolate; flex: none; display: block }
-  .disc,.grid,.rim,.refraction,.glyph { position: absolute; inset: 0; pointer-events: none }
-  .disc { overflow: hidden; border-radius: 50%; background-color: #183961; background-image:
-    radial-gradient(ellipse at 76% 87%, #8cace5 0%, #547bd05c 25%, transparent 48%),
-    radial-gradient(ellipse at 18% 11%, #83c8d5 0%, #468aab 13%, transparent 46%),
-    radial-gradient(ellipse at 22% 84%, #284c91 0%, transparent 45%),
-    linear-gradient(145deg,#263e59 9%,#122d50 48%,#335fa1 78%,#4a82b8) }
-  .refraction { overflow: hidden; border-radius: 50% }
-  .refraction::before,.refraction::after { content: ""; position: absolute; border-radius: 50%; transform: rotate(-33deg) }
-  .refraction::before { width: 140%; height: 73%; left: -42%; top: -13%; box-shadow: 0 .55em .7em #a9ecff40, 0 2em 3.2em #86d9ff28, inset 0 -.8em 2em #c4edff26 }
-  .refraction::after { width: 127%; height: 64%; left: 11%; top: 41%; box-shadow: 0 -.45em .45em #b2daff68, 0 -2em 3em #6aa6ea33, inset 0 1.1em 2em #cdd8ff35 }
-  .grid { background-image: linear-gradient(to right,#dbf7ff40 .26em,transparent .26em),linear-gradient(to bottom,#dbf7ff40 .26em,transparent .26em); background-size: 8.5em 8.5em; background-position: 1em 1em; mask-image: linear-gradient(95deg,transparent 1%,#000 17%,#0009 35%,transparent 54%) }
-  .rim { border-radius: 50%; box-shadow: inset .27em .45em .65em #e6ffffab, inset -.48em -.8em 1em #102b586b, inset 0 -.8em 2.5em #bfdeff59 }
-  .glyph { inset: 13% 14% 15% 14% }
-  .glyph svg { display: block; width: 100%; height: 100%; overflow: visible }
-  [data-layer="base"] .glyph,[data-layer="key"] .disc { visibility: hidden }
-  .small .grid,.small .ticks { display: none } .small .hands { stroke-width: .72 }
-  #export { display: none }
-  html.output,html.output body { background: transparent }
-  html.output body > :not(#export) { display: none } html.output #export { display: block; --size: 768px }
-  @media(max-width: 760px) { .stage { grid-template-columns: 1fr auto; min-height: 295px; gap: 12px } .stage aside { display: none } .stage .mark { --size: 220px } h1 { font-size: 60px } .materials { grid-template-columns: repeat(2,1fr) } }
-  @media(max-width: 540px) { header { padding-block: 14px } nav { gap: 14px } .stage { grid-template-columns: 1fr; min-height: auto; padding-block: 22px; justify-items: center; gap: 16px } .stage h1 { font-size: 38px } .stage hgroup { justify-self: start; display: flex; align-items: baseline; gap: 12px } .stage p { margin: 0; font-size: 14px } .stage .mark { --size: 188px } .toolbar { gap: 5px 18px } .intro,.notes { grid-template-columns: 1fr } section { padding-block: 34px } h2 { font-size: 26px } .materials { gap: 22px 18px } .proof { gap: 22px } }
-</style>
-<header class="wrap"><b>Band <i>TOTP</i></b><nav aria-label="章节"><a href="#material">材质</a><a href="#scale">尺寸</a><a href="#references">参考</a></nav></header>
-<main>
-  <div class="plate" id="plate"><div class="stage wrap"><hgroup><h1>刻钥</h1><p>Band TOTP 图标设计稿</p></hgroup><div class="mark" role="img" aria-label="墨蓝玻璃圆片上的冰白钥匙，钥匙头嵌有一枚琥珀色指针"></div><aside><em>Time Key</em>圆形应用标记</aside></div></div>
-  <div class="toolbar wrap" aria-label="图标预览设置">
-    <fieldset><legend>图层</legend><label class="option"><input type="radio" name="layer" value="all" checked><span>合成</span></label><label class="option"><input type="radio" name="layer" value="key"><span>钥匙</span></label><label class="option"><input type="radio" name="layer" value="base"><span>底片</span></label></fieldset>
-    <fieldset><legend>衬底</legend><label class="option"><input type="radio" name="ground" value="light" checked><span>浅</span></label><label class="option"><input type="radio" name="ground" value="dark"><span>深</span></label></fieldset>
-  </div>
-  <section class="wrap intro"><h2>把时间嵌进钥匙。</h2><div class="prose"><p>手环用保存的密钥和当前时间生成验证码；AstroBox 负责导入和管理条目。旧图标里的绿色盾牌对勾，讲的是「已经验证」。人们打开这个应用，恰恰是在验证之前：抬腕看一眼当下有效的码。</p><p>新图标从一把斜放的圆头钥匙出发。保留两级匙齿，把原本的小孔扩大成表盘：远看是钥匙，近看才看见时间。指针是静态标识，不是假倒计时；也不用锁或盾牌暗示密钥经过加密。</p></div></section>
-  <div class="tint"><section class="wrap" id="material"><h2>一块冷玻璃，一点暖光。</h2><div class="materials">
-    <div class="material"><div class="swatch" style="--swatch:#122d50"></div><h3>墨蓝</h3><code>#122D50</code><p>占据盘心，给钥匙留出暗面；不把整块底片提亮。</p></div>
-    <div class="material"><div class="swatch" style="--swatch:#335fa1"></div><h3>钴蓝</h3><code>#335FA1</code><p>向右下积色，与左上的浅青反光混合，勾出圆片厚度。</p></div>
-    <div class="material"><div class="swatch" style="--swatch:#dcf6ff"></div><h3>冰白</h3><code>#DCF6FF</code><p>只给匙身迎光面。边缘由亮到暗，转折处仍能看见厚度。</p></div>
-    <div class="material"><div class="swatch" style="--swatch:#ffc487"></div><h3>琥珀</h3><code>#FFC487</code><p>暖色集中在针尖、轴心和表圈的一小段反光，不作大面积填色。</p></div>
-  </div></section></div>
-  <section class="wrap notes"><h2>看得见的叠压</h2><dl>
-    <div><dt>底片与网格</dt><dd>先在正圆内混合墨蓝与钴蓝，再叠两道弧形反射。方格压在底片内，只在左半片显影，向盘心渐隐；不是四角透明区的棋盘格。</dd></div>
-    <div><dt>匙身与表圈</dt><dd>从左上打光。匙身有细亮边和向右下落的冷色软影；表圈在匙肩上再投一条更短的影，两笔的交界靠遮挡读出，而不是描一圈黑线。</dd></div>
-    <div><dt>镜面与指针</dt><dd>表盘压暗，表圈反射底片的蓝。最后铺一根折角的琥珀指针和轴心，保留表盘里的空处，不印数字或验证码。</dd></div>
-  </dl></section>
-  <div class="tint"><section class="wrap" id="scale"><h2>放回手腕的尺寸</h2><div class="proof">
-    <figure><div class="mark" style="--size:92px" aria-hidden="true"></div><figcaption>92 px · 大标</figcaption></figure>
-    <figure><div class="mark small" style="--size:54px" aria-hidden="true"></div><figcaption>54 px · 标准标</figcaption></figure>
-    <figure><div class="mark small" style="--size:24px" aria-hidden="true"></div><figcaption>24 px · 插件栏</figcaption></figure>
-    <figure><img src="previous.svg" width="54" height="54" alt="旧版绿色盾牌对勾"><figcaption>54 px · 旧版对照</figcaption></figure>
-  </div><p class="prose">展示版和 92 px 版保留半幅方格与细刻度；54 px 版关掉二者，加粗指针。插件栏使用同一张小标缩至 24 px，优先保住圆头和两级匙齿。圆外透明，不自带方形底板；手环只加载位图，不运行网页特效。</p></section></div>
-  <section class="wrap notes" id="references"><h2>参考图里借了什么</h2><dl>
-    <div><dt>Corona / Canopus</dt><dd>图 1 借的是圆片内颜色相互渗入的方式，不照搬整圈彩虹；图 2 借的是淡方格与实心主体之间的主次，所以网格不到中心就退场。</dd></div>
-    <div><dt>Lyra / AerisUI Gallery</dt><dd>图 3 的音符和底盘之间有接触阴影；图 4 的亮笔画压在深色玻璃上。这两点分别用于匙肩的叠压和钥匙的明暗对比。</dd></div>
-    <div><dt>轻翎计时器 / 系统图标</dt><dd>图 5 用一个方向明确的指针就能读出时间。图 6 里 App Store 的笔画有先后、设置齿轮有厚度：这里也让光落到各自的边缘，不在整枚图标上盖一层白雾。</dd></div>
-  </dl></section>
-</main>
-<footer class="wrap"><b>Band TOTP · 刻钥</b><span>基础轮廓：<a href="https://github.com/lucide-icons/lucide/blob/0.468.0/icons/key-round.svg">Lucide Key Round</a> · <a href="https://github.com/lucide-icons/lucide/blob/0.468.0/LICENSE">开源许可</a></span></footer>
-<div id="export" class="mark" aria-hidden="true"></div>
-<template id="art">
-  <span class="disc"><span class="refraction"></span><span class="grid"></span><span class="rim"></span></span>
-  <span class="glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><defs>
-    <path id="REF_key" d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/>
-    <filter id="REF_shadow" x="-30%" y="-30%" width="170%" height="180%"><feGaussianBlur stdDeviation=".53"/></filter>
-    <linearGradient id="REF_body" x1="0" x2=".82" y1=".05" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#fff8e9"/><stop offset=".34" stop-color="#dcf6ff"/><stop offset=".53" stop-color="#abc8ee"/><stop offset=".62" stop-color="#eaf7ff"/><stop offset=".82" stop-color="#c5edff"/><stop offset="1" stop-color="#7599d3"/></linearGradient>
-    <linearGradient id="REF_edge" x2=".63" y2="1"><stop stop-color="#fffff4"/><stop offset=".42" stop-color="#f2feff"/><stop offset=".7" stop-color="#b7e8ff"/><stop offset="1" stop-color="#6887bf"/></linearGradient>
-    <linearGradient id="REF_bezel" x1="0" y1=".22" x2=".86" y2=".88"><stop stop-color="#fff9de"/><stop offset=".16" stop-color="#f9dab8"/><stop offset=".34" stop-color="#fbfdff"/><stop offset=".56" stop-color="#d9efff"/><stop offset=".81" stop-color="#9dc3e5"/><stop offset="1" stop-color="#e4f3ff"/></linearGradient>
-    <radialGradient id="REF_dial" cx=".24" cy=".12" r=".97"><stop stop-color="#6898a9"/><stop offset=".42" stop-color="#345375"/><stop offset=".77" stop-color="#182e50"/><stop offset="1" stop-color="#41577b"/></radialGradient>
-    <linearGradient id="REF_pin" x2=".92" y2=".8"><stop stop-color="#fff4cf"/><stop offset=".49" stop-color="#ffd4a2"/><stop offset="1" stop-color="#ffc487"/></linearGradient>
-  </defs>
-  <use href="#REF_key" transform="translate(.32 .86)" fill="#001330" opacity=".78" filter="url(#REF_shadow)"/>
-  <use href="#REF_key" transform="translate(.10 .32)" fill="#6392bf" stroke="#6987b5" stroke-width=".33"/>
-  <use href="#REF_key" fill="url(#REF_body)" stroke="url(#REF_edge)" stroke-width=".34"/>
-  <path d="m3.22 18.55 6.95-6.95" fill="none" stroke="#f5ffff" stroke-opacity=".79" stroke-linecap="round" stroke-width=".30"/>
-  <circle cx="15.5" cy="8.75" r="6.24" fill="#435d8d" opacity=".62"/>
-  <circle cx="15.5" cy="8.5" r="6.17" fill="url(#REF_bezel)" stroke="url(#REF_edge)" stroke-width=".23"/>
-  <circle cx="15.5" cy="8.5" r="4.16" fill="url(#REF_dial)" stroke="#a1bdd0" stroke-width=".20"/>
-  <g class="ticks" fill="none" stroke="#e2f5ff" stroke-opacity=".76" stroke-width=".17" stroke-linecap="round"><path d="M15.5 4.98v.43m3.52 3.09h-.42m-3.1 3.52v-.42m-3.52-3.1h.42"/></g>
-  <g stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="m14 7.81 1.58 1.04 2.18-2.26" stroke="#101f3c" stroke-width=".77"/><path class="hands" d="m13.94 7.55 1.56 1.03 2.19-2.26" stroke="url(#REF_pin)" stroke-width=".55"/></g>
-  <circle cx="15.5" cy="8.58" r=".41" fill="#fff4d4"/>
-  </svg></span>
-</template>
-<script>
-  const exporting = ['#export', '#export-small'].includes(location.hash);
-  document.documentElement.classList.toggle('output', exporting);
-  document.getElementById('export').classList.toggle('small', location.hash === '#export-small');
-  const artwork = document.getElementById('art').innerHTML;
-  document.querySelectorAll(exporting ? '#export' : '.mark:not(#export)').forEach((mark, index) => {
-    mark.innerHTML = artwork.replaceAll('REF_', `mark${index}-`);
-  });
-  document.querySelector('.toolbar').addEventListener('change', ({target}) => {
-    if (target.name === 'layer' || target.name === 'ground') document.getElementById('plate').dataset[target.name] = target.value;
-  });
-</script>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Band TOTP 腕码</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f5f5f2; color: #202326; font: 16px/1.5 system-ui,"PingFang SC",sans-serif }
+    main { width: min(100%, 800px); margin: auto; padding: 24px 18px }
+    header, .sizes { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+    h1 { margin: 0; font-size: 24px } label { cursor: pointer } input { accent-color: #354999 }
+    .board { margin: 16px 0; background: #ededeb; color: #2b2d30; padding: 28px 14px; display: grid; justify-items: center; gap: 28px }
+    main:has(input:checked) .board { background: #0b0b0c; color: #f2f2ed }
+    .mark { --size: 220px; display: block; flex: none; width: var(--size); height: var(--size); border-radius: 50%; overflow: hidden; background: linear-gradient(145deg,#506bbc 0%,#354b9b 54%,#29377d 100%) }
+    .mark svg { display: block; width: 100%; height: 100% }
+    .code { fill: #f7f1de }
+    .sizes { align-items: end; justify-content: center; gap: 24px }
+    figure { display: grid; justify-items: center; gap: 8px; margin: 0 } figcaption { font-size: 13px; font-variant-numeric: tabular-nums }
+    p { max-width: 44em; margin: 8px 0 }
+    .output { display: none }
+    .defs { display: block; position: absolute; width: 0; height: 0; overflow: hidden }
+    body:has(.output:target) { background: transparent } body:has(.output:target) main { display: none }
+    .output:target { --size: 768px; display: block }
+    @media (max-width: 450px) { main { padding: 16px 12px } h1 { font-size: 21px } .board { padding: 20px 8px } .board > .mark { --size: 172px } .sizes { gap: 18px } }
+  </style>
+</head>
+<body>
+  <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+    <linearGradient id="strap" x1=".2" y1="0" x2=".6" y2="1"><stop stop-color="#f7f2df"/><stop offset=".54" stop-color="#e6e5d8"/><stop offset="1" stop-color="#b8c3d5"/></linearGradient>
+    <linearGradient id="lining" x1=".4" y1=".05" x2=".65" y2="1"><stop stop-color="#586aa3"/><stop offset=".48" stop-color="#798cba"/><stop offset="1" stop-color="#cbd6de"/></linearGradient>
+    <linearGradient id="display" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#26355a"/><stop offset="1" stop-color="#131f3c"/></linearGradient>
+    <path id="band-outline" fill-rule="evenodd" d="M74 21C91 21 102 38 102 64C102 89 91 106 74 106L52 103C35 100 27 85 27 60C27 35 37 16 54 17ZM74 28C61 28 52 42 52 64C52 85 61 99 74 99C87 99 96 85 96 64C96 42 87 28 74 28Z"/>
+    <g id="band-case">
+      <path fill="url(#lining)" d="M74 25C90 25 99 41 99 64C99 86 89 102 74 102C66 102 58 97 54 91C65 95 76 91 82 79C89 64 88 46 82 36C78 29 73 27 66 28Z"/>
+      <use href="#band-outline" fill="url(#strap)"/>
+      <path fill="#dedfd5" fill-rule="evenodd" d="M74 21C91 21 102 38 102 64C102 89 91 106 74 106C57 106 46 89 46 64C46 38 57 21 74 21ZM74 28C61 28 52 42 52 64C52 85 61 99 74 99C87 99 96 85 96 64C96 42 87 28 74 28Z"/>
+      <path fill="#627298" d="M40 34C41 29 47 26 52 27L64 29C71 30 74 35 72 43L62 81C60 88 56 91 50 90L38 88C32 87 29 82 30 76Z"/>
+      <path fill="url(#display)" d="M38 33C39.5 28 44 25.5 50 26.5L62 28.5C68 29.5 71 34 69.5 41L59 79C57.5 85 53.5 88 48 87L36 85C30 84 27.5 80 29 73Z"/>
+    </g>
+    <g id="dots" class="code" transform="matrix(1 .16 -.24 1 42 51)"><circle cx="0" cy="0" r="2.7"/><circle cx="8" cy="0" r="2.7"/><circle cx="16" cy="0" r="2.7"/></g>
+    <g id="wrist" transform="rotate(16 64 64)"><use href="#band-case"/><use href="#dots"/></g>
+    <g id="wrist-small" transform="rotate(16 64 64)"><use href="#band-case"/><g fill="#fff8e7" transform="matrix(1 .16 -.24 1 41 51)"><circle r="3.2"/><circle cx="9" r="3.2"/><circle cx="18" r="3.2"/></g></g>
+  </defs></svg>
+  <main>
+    <header><h1>Band TOTP · 腕码</h1><label><input type="checkbox" checked> 黑色衬底</label></header>
+    <div class="board">
+      <div class="mark" role="img" aria-label="墨水蓝圆底上的米白腕带，侧面露出内圈，深蓝屏上有三个码点。"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#wrist"/></svg></div>
+      <div class="sizes" aria-label="实际显示尺寸">
+        <figure><div class="mark" style="--size:92px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#wrist"/></svg></div><figcaption>92 px</figcaption></figure>
+        <figure><div class="mark" style="--size:54px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#wrist-small"/></svg></div><figcaption>54 px</figcaption></figure>
+        <figure><div class="mark" style="--size:24px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#wrist-small"/></svg></div><figcaption>24 px</figcaption></figure>
+      </div>
+    </div>
+  </main>
+  <div id="export" class="output mark"><svg viewBox="0 0 128 128"><use href="#wrist"/></svg></div>
+  <div id="export-small" class="output mark"><svg viewBox="0 0 128 128"><use href="#wrist-small"/></svg></div>
+</body>
 </html>

@@ -2,7 +2,7 @@
 
 面向 Canopus 手环的 TOTP 验证码工具，配套 AstroBox 插件用于本地密钥管理。手环界面遵循参考图的黑底与绿色强调色，并根据 Aeris UI 提供的屏幕视口和安全区适配不同设备。
 
-应用图标「刻钥」将时间指针嵌入钥匙的圆头，使用墨蓝玻璃底片。查看[交互设计稿](design/icon/index.html)或[图标规格与导出方法](design/icon/README.md)。
+应用图标「腕码」是墨水蓝圆底上的侧视手环，屏幕上的三个点代表腕上验证码。查看[图标预览](design/icon/index.html)或[规格与导出方法](design/icon/README.md)。
 
 ## 功能
 

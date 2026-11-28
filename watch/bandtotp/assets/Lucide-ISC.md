@@ -1,5 +1,5 @@
 `info.bin` and `trash-2.bin` are white LVGL bitmaps derived from the [Lucide v0.468.0](https://github.com/lucide-icons/lucide/tree/0.468.0) `info` and `trash-2` icons.
-The Band TOTP Time Key mark (HTML/CSS master, PNG and LVGL bitmaps) adapts the outline of [`key-round`](https://github.com/lucide-icons/lucide/blob/0.468.0/icons/key-round.svg) from that release. The historical design comparison `design/icon/previous.svg` uses `shield-check`.
+The archived `design/icon/previous.svg` uses `shield-check` from the same release. The current Band TOTP wristband mark does not use Lucide artwork.
 
 ISC License
 
