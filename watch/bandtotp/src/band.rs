@@ -1,5 +1,8 @@
 use aeris_ui::device::{self, assets, lv::Obj};
-use bandtotp_core::{sync::SyncReceiver, MAX_UNIX_MS, MIN_UNIX_MS};
+use bandtotp_core::{
+    sync::{SyncReceiver, TRANSACTION_TIMEOUT_MS},
+    MAX_UNIX_MS, MIN_UNIX_MS,
+};
 use canopus_abi::{
     services_has, AppEntryV1, CanopusContext, CanopusTimeObj, ContextV1, ModuleDescriptorV1,
     ABI_MAJOR, ABI_MINOR, CONNECT_BINARY, CONNECT_DATA_MAX, FLAG_APP_UNREGISTER_REBOOT_REQUIRED,
@@ -49,6 +52,7 @@ struct State {
     page: *mut firmware_page_descriptor,
     screen: Option<Screen>,
     timer: i32,
+    expiry_timer: i32,
     visible: bool,
     registered: bool,
     storage_error: bool,
@@ -63,6 +67,7 @@ impl State {
             page: null_mut(),
             screen: None,
             timer: -1,
+            expiry_timer: -1,
             visible: false,
             registered: false,
             storage_error: false,
@@ -141,16 +146,35 @@ extern "C" fn activate(ctx: *const ContextV1) -> i32 {
         if timer < 0 {
             return timer;
         }
+        let expiry_timer = unsafe {
+            (time.timer_create)(
+                ctx,
+                TRANSACTION_TIMEOUT_MS as u32,
+                0,
+                expire_sync,
+                null_mut(),
+            )
+        };
+        if expiry_timer < 0 {
+            unsafe { (time.timer_destroy)(ctx, timer) };
+            return expiry_timer;
+        }
+        state.receiver.reset_session();
         state.storage_error = !state
             .receiver
             .load(|vault| storage::load(context, vault).is_ok());
         state.context = ctx;
         state.timer = timer;
+        state.expiry_timer = expiry_timer;
         state.clock = Clock::new();
         if let Err(error) = connect::listen(context, receive, null_mut()) {
             state.context = null();
             state.timer = -1;
-            unsafe { (time.timer_destroy)(ctx, timer) };
+            state.expiry_timer = -1;
+            unsafe {
+                (time.timer_destroy)(ctx, timer);
+                (time.timer_destroy)(ctx, expiry_timer);
+            }
             return error;
         }
         0
@@ -160,7 +184,7 @@ extern "C" fn activate(ctx: *const ContextV1) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn canopus_mod_stop(ctx: *const ContextV1) -> i32 {
-    let timer = with_state(|state| {
+    let timers = with_state(|state| {
         if state.screen.is_some() {
             Screen::stop_animations();
         }
@@ -168,12 +192,18 @@ pub extern "C" fn canopus_mod_stop(ctx: *const ContextV1) -> i32 {
         state.visible = false;
         state.page = null_mut();
         state.screen = None;
-        core::mem::replace(&mut state.timer, -1)
+        state.receiver.reset_session();
+        [
+            core::mem::replace(&mut state.timer, -1),
+            core::mem::replace(&mut state.expiry_timer, -1),
+        ]
     })
-    .unwrap_or(-1);
+    .unwrap_or([-1; 2]);
     let _ = connect::unlisten(ctx.cast());
-    if let Some(time) = time(ctx).filter(|_| timer >= 0) {
-        unsafe { (time.timer_destroy)(ctx, timer) };
+    if let Some(time) = time(ctx) {
+        for timer in timers.into_iter().filter(|timer| *timer >= 0) {
+            unsafe { (time.timer_destroy)(ctx, timer) };
+        }
     }
     0
 }
@@ -196,9 +226,21 @@ unsafe extern "C" fn receive(
         }
         let monotonic = state.clock.observe(unsafe { (time.monotonic_ms)(ctx) });
         let revision = state.receiver.revision();
+        let previous_activity = state.receiver.transaction_activity_ms();
         let reply = state.receiver.receive(input, monotonic, |vault| {
             storage::save(ctx.cast(), vault).is_ok()
         });
+        let activity = state.receiver.transaction_activity_ms();
+        if activity != previous_activity {
+            if activity.is_some() {
+                if unsafe { services_has(ctx, SVC_TIME, 2) } {
+                    let _ = unsafe { (time.timer_set_background)(ctx, state.expiry_timer, 1) };
+                }
+                let _ = unsafe { (time.timer_start)(ctx, state.expiry_timer) };
+            } else {
+                let _ = unsafe { (time.timer_stop)(ctx, state.expiry_timer) };
+            }
+        }
         if state.receiver.revision() != revision {
             state.storage_error = false;
             state.render(time);
@@ -209,6 +251,16 @@ unsafe extern "C" fn receive(
     if let Some(ack) = ack {
         let _ = connect::send_binary(ctx.cast(), &ack);
     }
+}
+
+unsafe extern "C" fn expire_sync(ctx: *const ContextV1, timer: i32, _user: *mut c_void) {
+    let Some(time) = time(ctx) else { return };
+    let _ = with_state(|state| {
+        if state.context == ctx && state.expiry_timer == timer {
+            let monotonic = state.clock.observe(unsafe { (time.monotonic_ms)(ctx) });
+            state.receiver.expire(monotonic);
+        }
+    });
 }
 
 unsafe extern "C" fn tick(ctx: *const ContextV1, timer: i32, _user: *mut c_void) {

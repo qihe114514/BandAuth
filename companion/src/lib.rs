@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        Mutex,
+        LazyLock, Mutex,
         atomic::{AtomicU32, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -25,12 +25,16 @@ use astrobox::psys_host_v4::{canopusconnect as host_canopusconnect, device, dial
 use exports::astrobox::psys_plugin_v4::{canopusconnect, event, lifecycle};
 
 const MODULE_NAME: &str = "bandtotp";
-const SYNC_TIMEOUT_MS: u64 = 20_000;
+const SYNC_TIMEOUT_MS: u64 = 5_000;
 const REFRESH_INTERVAL_MS: u64 = 1_000;
 const REFRESH_PAYLOAD: &str = "bandtotp-refresh";
 const MAX_TEXT_INPUT_BYTES: usize = 256;
 
-static NEXT_TX: AtomicU32 = AtomicU32::new(1);
+static NEXT_TX: LazyLock<AtomicU32> = LazyLock::new(|| {
+    use std::hash::{BuildHasher, RandomState};
+
+    AtomicU32::new(RandomState::new().hash_one(MODULE_NAME) as u32)
+});
 static STATE: Mutex<AppState> = Mutex::new(AppState::new());
 
 #[derive(Clone, Default)]
@@ -43,17 +47,20 @@ struct Form {
     period: String,
 }
 
-struct PendingSync {
-    protocol: sync::Pending,
+#[derive(Clone)]
+struct EntryLabel {
+    issuer: String,
+    account: String,
 }
 
 struct AppState {
     form: Form,
+    entry_labels: Vec<EntryLabel>,
     editing: bool,
     selected_device: String,
     selected_format: String,
     message: String,
-    pending: Option<PendingSync>,
+    pending: Option<sync::Pending>,
     refresh_timer: Option<u64>,
     render_id: String,
 }
@@ -69,6 +76,7 @@ impl AppState {
                 digits: String::new(),
                 period: String::new(),
             },
+            entry_labels: Vec::new(),
             editing: false,
             selected_device: String::new(),
             selected_format: String::new(),
@@ -84,8 +92,9 @@ struct Plugin;
 
 impl lifecycle::Guest for Plugin {
     async fn on_load() {
-        if let Err(error) = vault::load() {
-            set_message(format!("本地密钥文件无法读取：{error}"));
+        match vault::load() {
+            Ok(entries) => update_entry_labels(&entries),
+            Err(error) => set_message(format!("本地密钥文件无法读取：{error}")),
         }
         let timer_id = timer::set_interval(REFRESH_INTERVAL_MS, REFRESH_PAYLOAD);
         lock_state().refresh_timer = Some(timer_id);
@@ -116,7 +125,8 @@ impl event::Guest for Plugin {
             "entry-form-cancel" => cancel_entry_form(),
             "import" => import_file().await,
             "export" => export_file().await,
-            "sync" => sync_selected_device().await,
+            "sync" => sync_selected_device(false).await,
+            "sync-clock" => sync_selected_device(true).await,
             id if id.starts_with("entry-delete-") => delete_entry(id).await,
             _ => Ok(()),
         };
@@ -148,27 +158,22 @@ impl canopusconnect::Guest for Plugin {
         let canopusconnect::Payload::Binary(bytes) = payload else {
             return;
         };
-        let Ok(wire::Message::Ack { tx, status }) = wire::decode(&bytes) else {
+        let Ok(message) = wire::decode(&bytes) else {
             return;
         };
-        let completed = {
+        let action = {
             let mut state = lock_state();
-            let action = state
-                .pending
-                .as_mut()
-                .map_or(sync::Ack::Ignored, |pending| {
-                    pending.protocol.acknowledge(&device_addr, tx, status)
-                });
-            let sync::Ack::Complete { timer_id } = action else {
-                return;
-            };
-            let pending = state.pending.take().expect("matched pending sync");
-            state.message = ack_message(tx, status);
-            (timer_id, pending.protocol.addr)
+            state.pending.as_mut().and_then(|pending| {
+                let tx = pending.tx;
+                pending
+                    .acknowledge(&device_addr, message)
+                    .map(|(timer, next)| (tx, timer, next))
+            })
         };
-        timer::clear_timer(completed.0);
-        let _ = host_canopusconnect::unlisten(completed.1, MODULE_NAME.to_string()).await;
-        rerender().await;
+        if let Some((tx, timer_id, next)) = action {
+            timer::clear_timer(timer_id);
+            drive_sync(tx, next).await;
+        }
     }
 }
 
@@ -180,6 +185,16 @@ fn lock_state() -> std::sync::MutexGuard<'static, AppState> {
 
 fn set_message(message: String) {
     lock_state().message = message;
+}
+
+fn update_entry_labels(entries: &[Entry]) {
+    lock_state().entry_labels = entries
+        .iter()
+        .map(|entry| EntryLabel {
+            issuer: entry.issuer.as_str().to_owned(),
+            account: entry.account.as_str().to_owned(),
+        })
+        .collect();
 }
 
 fn parse_value(payload: &str) -> Option<String> {
@@ -376,7 +391,7 @@ async fn export_file() -> Result<(), String> {
     Ok(())
 }
 
-async fn sync_selected_device() -> Result<(), String> {
+async fn sync_selected_device(clock_only: bool) -> Result<(), String> {
     let (device_addr, is_pending) = {
         let state = lock_state();
         (state.selected_device.clone(), state.pending.is_some())
@@ -392,11 +407,15 @@ async fn sync_selected_device() -> Result<(), String> {
         .iter()
         .find(|item| item.addr == device_addr)
         .ok_or_else(|| "所选设备已经断开连接。".to_string())?;
-    let entries = vault::load()?;
-    if entries.len() > MAX_ENTRIES {
-        return Err("密钥数量超过设备支持的 32 条上限。".to_string());
-    }
-    let confirmation = dialog::show_dialog(
+    let tx = NEXT_TX.fetch_add(1, Ordering::Relaxed);
+    let pending = if clock_only {
+        sync::Pending::clock(device_addr.clone(), tx)
+    } else {
+        let entries = vault::load()?;
+        if entries.len() > MAX_ENTRIES {
+            return Err("密钥数量超过设备支持的 32 条上限。".to_string());
+        }
+        let confirmation = dialog::show_dialog(
         dialog::DialogType::Alert,
         dialog::DialogStyle::System,
         dialog::DialogInfo {
@@ -414,107 +433,93 @@ async fn sync_selected_device() -> Result<(), String> {
         },
     )
     .await;
-    if confirmation.clicked_btn_id != "replace" {
-        return Ok(());
-    }
-    let now_ms = unix_time_ms()?;
-    let tx = NEXT_TX.fetch_add(1, Ordering::Relaxed);
+        if confirmation.clicked_btn_id != "replace" {
+            return Ok(());
+        }
+        sync::Pending::replacement(device_addr.clone(), tx, &entries)
+            .map_err(|_| "密钥无法编码为设备消息。".to_string())?
+    };
+    unix_time_ms()?;
     {
         let mut state = lock_state();
         if state.pending.is_some() {
             return Err("另一台设备的同步刚刚开始，请稍后再试。".to_string());
         }
-        state.pending = Some(PendingSync {
-            protocol: sync::Pending::new(device_addr.clone(), tx),
-        });
-        state.message = format!("正在向 {} 发送 {} 条密钥……", selected.name, entries.len());
+        state.message = format!("正在连接 {} 的 Band TOTP 模块…", selected.name);
+        state.pending = Some(pending);
     }
     if let Err(error) =
         host_canopusconnect::listen(device_addr.clone(), MODULE_NAME.to_string()).await
     {
-        clear_pending(&device_addr, tx);
-        return Err(format!("无法监听设备确认消息：{error}"));
-    }
-
-    if let Err(error) = send_replacement_prefix(&device_addr, tx, &entries).await {
-        clear_pending(&device_addr, tx);
-        let _ = host_canopusconnect::unlisten(device_addr, MODULE_NAME.to_string()).await;
-        return Err(format!(
-            "同步发送失败：{error}。设备可能已收到部分数据，请检查设备后再重试。"
-        ));
-    }
-
-    {
         let mut state = lock_state();
-        let pending = state.pending.as_mut().expect("reserved sync");
-        pending.protocol.send_final();
+        state.pending = None;
+        state.message = format!("无法监听设备回执：{error}");
+        return Ok(());
     }
-    if let Err(error) = send_frame(&device_addr, wire::commit(tx, now_ms)).await {
-        let early_ack = {
+    drive_sync(tx, sync::Next::Send).await;
+    Ok(())
+}
+
+async fn drive_sync(tx: u32, mut next: sync::Next) {
+    while next == sync::Next::Send {
+        let (addr, frame) = {
             let mut state = lock_state();
-            let pending = state.pending.take().expect("reserved sync");
-            let early_ack = pending.protocol.abort_final();
-            state.message = if let Some(status) = early_ack {
-                ack_message(tx, status)
-            } else {
-                format!("同步提交发送失败：{error}。设备状态不确定，请检查设备后再重试。")
+            let Some(pending) = state.pending.as_mut().filter(|pending| pending.tx == tx) else {
+                return;
             };
-            early_ack
+            let frame = pending.start_send(unix_time_ms);
+            let addr = pending.addr.clone();
+            state.message = pending.progress();
+            (addr, frame)
         };
-        let _ = host_canopusconnect::unlisten(device_addr, MODULE_NAME.to_string()).await;
-        if early_ack.is_some() {
-            return Ok(());
-        }
-        return Err(format!(
-            "同步提交发送失败：{error}。设备状态不确定，请检查设备后再重试。"
-        ));
-    }
-
-    let early_ack = {
+        let frame = match frame {
+            Ok(Some(frame)) => frame,
+            Ok(None) => return,
+            Err(error) => {
+                finish_sync(tx, format!("{error}。本次操作未完成。")).await;
+                return;
+            }
+        };
+        let failed = host_canopusconnect::send(
+            addr,
+            MODULE_NAME.to_string(),
+            host_canopusconnect::Payload::Binary(frame.to_vec()),
+        )
+        .await
+        .is_err();
         let mut state = lock_state();
-        let pending = state.pending.as_mut().expect("reserved sync");
-        let early_ack = pending
-            .protocol
-            .finalize_send(|| timer::set_timeout(SYNC_TIMEOUT_MS, sync::TIMEOUT_PAYLOAD));
-        if early_ack.is_none() {
-            state.message = format!("密钥已发送，正在等待 {} 确认……", selected.name);
-        }
-        early_ack
-    };
-    if let Some(status) = early_ack {
-        let addr = {
-            let mut state = lock_state();
-            let pending = state.pending.take().expect("early acknowledgement");
-            state.message = ack_message(tx, status);
-            pending.protocol.addr
+        let Some(pending) = state.pending.as_mut().filter(|pending| pending.tx == tx) else {
+            return;
         };
-        let _ = host_canopusconnect::unlisten(addr, MODULE_NAME.to_string()).await;
+        next = pending.sent(failed, || {
+            timer::set_timeout(SYNC_TIMEOUT_MS, sync::TIMEOUT_PAYLOAD)
+        });
     }
-    Ok(())
+    if let sync::Next::Finish(result) = next {
+        let step = {
+            let state = lock_state();
+            let Some(pending) = state.pending.as_ref().filter(|pending| pending.tx == tx) else {
+                return;
+            };
+            pending.step()
+        };
+        finish_sync(tx, sync_message(step, result)).await;
+    }
 }
 
-async fn send_replacement_prefix(
-    device_addr: &str,
-    tx: u32,
-    entries: &[Entry],
-) -> Result<(), String> {
-    send_frame(device_addr, wire::begin(tx, entries.len() as u8)).await?;
-    for (index, entry) in entries.iter().enumerate() {
-        let frame = wire::put(tx, index as u8, entry)
-            .map_err(|_| "密钥无法编码为设备消息。".to_string())?;
-        send_frame(device_addr, frame).await?;
-    }
-    Ok(())
-}
-
-async fn send_frame(device_addr: &str, frame: wire::Frame) -> Result<(), String> {
-    host_canopusconnect::send(
-        device_addr.to_string(),
-        MODULE_NAME.to_string(),
-        host_canopusconnect::Payload::Binary(frame.iter().copied().collect()),
-    )
-    .await
-    .map_err(|error| format!("CanopusConnect 发送失败：{error}"))
+async fn finish_sync(tx: u32, message: String) {
+    let addr = {
+        let mut state = lock_state();
+        let Some(pending) = state.pending.as_ref().filter(|pending| pending.tx == tx) else {
+            return;
+        };
+        let addr = pending.addr.clone();
+        state.message = message;
+        addr
+    };
+    let _ = host_canopusconnect::unlisten(addr, MODULE_NAME.to_string()).await;
+    lock_state().pending = None;
+    rerender().await;
 }
 
 async fn handle_timer_event(payload: &str) {
@@ -538,41 +543,54 @@ async fn handle_timer_event(payload: &str) {
         return;
     }
 
-    let timed_out = {
+    if kind != "timeout" || timer_payload != sync::TIMEOUT_PAYLOAD {
+        return;
+    }
+    let action = {
         let mut state = lock_state();
-        let Some(pending) = state.pending.as_ref() else {
-            return;
-        };
-        if !pending.protocol.timed_out(payload) {
-            return;
-        }
-        let pending = state.pending.take().expect("matched sync timeout");
-        let tx = pending.protocol.tx;
-        state.message =
-            format!("设备未在期限内确认事务 {tx}；可检查连接后重试。设备可能已收到部分数据。");
-        pending.protocol.addr
+        state
+            .pending
+            .as_mut()
+            .and_then(|pending| pending.timed_out(timer_id).map(|next| (pending.tx, next)))
     };
-    let _ = host_canopusconnect::unlisten(timed_out, MODULE_NAME.to_string()).await;
-    rerender().await;
-}
-
-fn clear_pending(device_addr: &str, tx: u32) {
-    let mut state = lock_state();
-    if state
-        .pending
-        .as_ref()
-        .is_some_and(|pending| pending.protocol.addr == device_addr && pending.protocol.tx == tx)
-    {
-        state.pending = None;
+    if let Some((tx, next)) = action {
+        drive_sync(tx, next).await;
     }
 }
 
-fn ack_message(tx: u32, status: u8) -> String {
-    match status {
-        0 => format!("同步成功，设备已确认事务 {tx}。"),
-        1 => format!("设备拒绝事务 {tx}，密钥未能同步。"),
-        2 => format!("设备事务 {tx} 校验失败。"),
-        _ => format!("设备返回事务 {tx} 错误状态。"),
+fn sync_message(step: sync::Step, result: Result<(), sync::Failure>) -> String {
+    use bandtotp_core::sync::{ACK_NO_TRANSACTION, ACK_STORAGE_FAILED};
+    use sync::{Failure, Step};
+
+    match result {
+        Ok(()) if step == Step::Clock => "手环已确认校时，密钥未变更。".to_string(),
+        Ok(()) => "同步成功，手环已保存密钥并校时。".to_string(),
+        Err(Failure::Device {
+            status: ACK_STORAGE_FAILED,
+            ..
+        }) => "手环无法保存密钥，未替换原有密钥。".to_string(),
+        Err(Failure::Device {
+            status: ACK_NO_TRANSACTION,
+            step: Step::Commit,
+        }) => "手环找不到待提交的事务，无法确认密钥是否已保存。请检查后重试。".to_string(),
+        Err(Failure::Device {
+            step: Step::Clock, ..
+        }) => "手环拒绝了校时请求，请检查系统时间。".to_string(),
+        Err(Failure::Device { .. }) => "手环拒绝了同步数据，未替换原有密钥。".to_string(),
+        Err(Failure::Unconfirmed { step, send_failed }) => {
+            let reason = if send_failed {
+                "CanopusConnect 发送失败"
+            } else {
+                "手环未确认"
+            };
+            let hint = match step {
+                Step::Ready => "请检查连接，并将手环模块更新到 0.1.7 或更新版本。未发送密钥。",
+                Step::Entry(_) => "未提交密钥，请检查连接后重试。",
+                Step::Commit => "无法确认手环是否已保存密钥，请检查手环后重试。",
+                Step::Clock => "无法确认手环是否已校时，密钥未变更。",
+            };
+            format!("{reason}。{hint}")
+        }
     }
 }
 
@@ -587,6 +605,7 @@ async fn delete_entry(id: &str) -> Result<(), String> {
     }
     entries.remove(index);
     vault::save(&entries)?;
+    update_entry_labels(&entries);
     set_message("已从本地密钥库删除该密钥。".to_string());
     Ok(())
 }
@@ -607,6 +626,7 @@ fn insert_entries(new_entries: Vec<Entry>) -> Result<(), String> {
         entries.push(entry);
     }
     vault::save(&entries)?;
+    update_entry_labels(&entries);
     set_message(format!("已保存到本地明文密钥库，共 {} 条。", entries.len()));
     Ok(())
 }
@@ -645,17 +665,17 @@ async fn rerender() {
 }
 
 async fn render(id: &str) {
-    let (form, selected_device, selected_format, message, pending) = {
+    let (form, entries, selected_device, selected_format, message, pending) = {
         let state = lock_state();
         (
             state.form.clone(),
+            state.entry_labels.clone(),
             state.selected_device.clone(),
             state.selected_format.clone(),
             state.message.clone(),
             state.pending.is_some(),
         )
     };
-    let entries = vault::load().unwrap_or_default();
     let devices = device::get_connected_device_list().await;
     let viewport = ui::get_render_size().await;
     let compact = viewport.width != 0 && viewport.width < 520;
@@ -791,18 +811,11 @@ async fn render(id: &str) {
         device_select = device_select.prop("value", &selected_device);
     }
     sync_controls = sync_controls.child(device_select);
-    sync_controls = sync_controls.child(
-        button(
-            if pending {
-                "等待设备确认…"
-            } else {
-                "替换所选设备密钥"
-            },
-            "sync",
-            true,
-        )
-        .prop("disabled", if pending { "true" } else { "false" }),
-    );
+    let unavailable = pending || !devices.iter().any(|item| item.addr == selected_device);
+    let disabled = if unavailable { "true" } else { "false" };
+    sync_controls = sync_controls
+        .child(button("替换所选设备密钥", "sync", true).prop("disabled", disabled))
+        .child(button("仅校时", "sync-clock", false).prop("disabled", disabled));
     root = root.child(sync_controls);
     ui::render(id, root);
 }

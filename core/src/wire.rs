@@ -32,6 +32,7 @@ impl fmt::Debug for Frame {
 
 const MAGIC: &[u8; 3] = b"BT\x01";
 const HEADER: usize = 8;
+pub const READY_STEP: u8 = MAX_ENTRIES as u8;
 
 #[derive(Debug, Eq, PartialEq)]
 #[allow(
@@ -44,6 +45,8 @@ pub enum Message {
     Commit { tx: u32, unix_ms: u64 },
     Clock { tx: u32, unix_ms: u64 },
     Ack { tx: u32, status: u8 },
+    Start { tx: u32, count: u8 },
+    Progress { tx: u32, step: u8, status: u8 },
 }
 
 fn frame(kind: u8, tx: u32, body: &[u8]) -> Frame {
@@ -102,6 +105,14 @@ pub fn ack(tx: u32, status: u8) -> Frame {
     frame(5, tx, &[status])
 }
 
+pub fn start(tx: u32, count: u8) -> Frame {
+    frame(6, tx, &[count])
+}
+
+pub fn progress(tx: u32, step: u8, status: u8) -> Frame {
+    frame(7, tx, &[step, status])
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
     let invalid = Error::InvalidFrame;
     let (header, body) = bytes.split_at_checked(HEADER).ok_or(invalid)?;
@@ -151,6 +162,10 @@ pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
             })
         }
         (5, &[status @ 0..=3]) => Ok(Message::Ack { tx, status }),
+        (6, &[count]) if usize::from(count) <= MAX_ENTRIES => Ok(Message::Start { tx, count }),
+        (7, &[step, status @ 0..=3]) if step <= READY_STEP => {
+            Ok(Message::Progress { tx, step, status })
+        }
         _ => Err(invalid),
     }
 }
@@ -203,6 +218,21 @@ mod tests {
         let mut malformed = clock(41, 1_700_000_000_000);
         malformed.0.push(0).unwrap();
         assert!(decode(&malformed).is_err());
+        assert_eq!(
+            decode(&start(41, 0)),
+            Ok(Message::Start { tx: 41, count: 0 })
+        );
+        assert!(decode(&start(41, READY_STEP + 1)).is_err());
+        assert_eq!(
+            decode(&progress(41, READY_STEP, 0)),
+            Ok(Message::Progress {
+                tx: 41,
+                step: READY_STEP,
+                status: 0
+            })
+        );
+        assert!(decode(&progress(41, READY_STEP + 1, 0)).is_err());
+        assert!(decode(&progress(41, 0, 4)).is_err());
     }
 
     #[test]

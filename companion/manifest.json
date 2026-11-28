@@ -1,7 +1,7 @@
 {
   "name": "Band TOTP",
   "icon": "icon.png",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "本地管理 TOTP 密钥并同步到 Canopus 手环模块",
   "author": "其核",
   "website": "https://abox.run/docs/canopus-dev",

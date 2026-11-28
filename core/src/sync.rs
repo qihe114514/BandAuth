@@ -1,16 +1,35 @@
 use crate::{ClockAnchor, Vault, wire};
+use heapless::Deque;
 
 pub const ACK_OK: u8 = 0;
 pub const ACK_NO_TRANSACTION: u8 = 1;
 pub const ACK_INVALID: u8 = 2;
 pub const ACK_STORAGE_FAILED: u8 = 3;
 
-const TRANSACTION_TIMEOUT_MS: u64 = 60_000;
+pub const TRANSACTION_TIMEOUT_MS: u64 = 60_000;
 
 struct Transaction {
     id: u32,
     expected: usize,
-    started_ms: u64,
+    activity_ms: u64,
+    reliable: bool,
+}
+
+struct Receipt {
+    tx: u32,
+    accepted_ms: u64,
+    kind: ReplyKind,
+    status: u8,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReplyKind {
+    Commit,
+    Clock,
+}
+
+fn expired(activity_ms: u64, monotonic_ms: u64) -> bool {
+    !matches!(monotonic_ms.checked_sub(activity_ms), Some(age) if age < TRANSACTION_TIMEOUT_MS)
 }
 
 pub struct SyncReceiver {
@@ -19,6 +38,7 @@ pub struct SyncReceiver {
     revision: u32,
     transaction: Option<Transaction>,
     anchor: Option<ClockAnchor>,
+    receipts: Deque<Receipt, 16>,
 }
 
 impl SyncReceiver {
@@ -29,6 +49,7 @@ impl SyncReceiver {
             revision: 0,
             transaction: None,
             anchor: None,
+            receipts: Deque::new(),
         }
     }
 
@@ -71,6 +92,28 @@ impl SyncReceiver {
         self.anchor?.unix_ms(monotonic_ms)
     }
 
+    pub fn reset_session(&mut self) {
+        self.cancel();
+        self.anchor = None;
+        self.receipts.clear();
+    }
+
+    pub fn transaction_activity_ms(&self) -> Option<u64> {
+        self.transaction
+            .as_ref()
+            .map(|transaction| transaction.activity_ms)
+    }
+
+    pub fn expire(&mut self, monotonic_ms: u64) {
+        if self
+            .transaction
+            .as_ref()
+            .is_some_and(|transaction| expired(transaction.activity_ms, monotonic_ms))
+        {
+            self.cancel();
+        }
+    }
+
     pub fn load(&mut self, read: impl FnOnce(&mut Vault) -> bool) -> bool {
         self.cancel();
         let loaded = &mut self.slots[1 - self.active];
@@ -88,47 +131,61 @@ impl SyncReceiver {
         monotonic_ms: u64,
         persist: impl FnOnce(&Vault) -> bool,
     ) -> Option<wire::Frame> {
-        if self.transaction.as_ref().is_some_and(|transaction| {
-            !matches!(monotonic_ms.checked_sub(transaction.started_ms), Some(age) if age < TRANSACTION_TIMEOUT_MS)
-        }) {
-            self.cancel();
-        }
+        self.expire(monotonic_ms);
         let message = wire::decode(bytes).ok()?;
         match message {
             wire::Message::Begin { tx, count } => {
-                self.cancel();
-                self.transaction = Some(Transaction {
-                    id: tx,
-                    expected: usize::from(count),
-                    started_ms: monotonic_ms,
-                });
+                self.start(tx, count, monotonic_ms, false);
                 None
+            }
+            wire::Message::Start { tx, count } => {
+                let status = match self.transaction.as_mut().filter(|active| active.id == tx) {
+                    Some(active) if active.reliable && active.expected == usize::from(count) => {
+                        active.activity_ms = monotonic_ms;
+                        ACK_OK
+                    }
+                    Some(_) => ACK_INVALID,
+                    None => {
+                        self.start(tx, count, monotonic_ms, true);
+                        ACK_OK
+                    }
+                };
+                Some(wire::progress(tx, wire::READY_STEP, status))
             }
             wire::Message::Put { tx, index, entry } => {
                 let transaction = self
                     .transaction
-                    .as_ref()
+                    .as_mut()
                     .filter(|current| current.id == tx)?;
+                let reliable = transaction.reliable;
                 let staged = &mut self.slots[1 - self.active];
-                let index = usize::from(index);
-                if staged.get(index) == Some(&entry) {
-                    return None;
-                }
-                if index != staged.len()
-                    || index >= transaction.expected
-                    || staged.push(entry).is_err()
+                let position = usize::from(index);
+                if staged.get(position) != Some(&entry)
+                    && (position != staged.len()
+                        || position >= transaction.expected
+                        || staged.push(entry).is_err())
                 {
                     self.cancel();
-                    return Some(wire::ack(tx, ACK_INVALID));
+                    return Some(if reliable {
+                        wire::progress(tx, index, ACK_INVALID)
+                    } else {
+                        wire::ack(tx, ACK_INVALID)
+                    });
                 }
-                None
+                transaction.activity_ms = monotonic_ms;
+                reliable.then(|| wire::progress(tx, index, ACK_OK))
             }
             wire::Message::Commit { tx, unix_ms } => {
-                let Some(transaction) =
-                    self.transaction.as_ref().filter(|current| current.id == tx)
-                else {
+                let transaction = self.transaction.as_ref().filter(|current| current.id == tx);
+                if transaction.is_none_or(|current| current.reliable)
+                    && let Some(reply) = self.replay(ReplyKind::Commit, tx, monotonic_ms)
+                {
+                    return Some(reply);
+                }
+                let Some(transaction) = transaction else {
                     return Some(wire::ack(tx, ACK_NO_TRANSACTION));
                 };
+                let reliable = transaction.reliable;
                 let anchor = ClockAnchor::new(unix_ms, monotonic_ms);
                 let staged = &self.slots[1 - self.active];
                 let status = match anchor {
@@ -144,9 +201,15 @@ impl SyncReceiver {
                     _ => ACK_INVALID,
                 };
                 self.cancel();
+                if reliable {
+                    self.remember(ReplyKind::Commit, tx, status, monotonic_ms);
+                }
                 Some(wire::ack(tx, status))
             }
             wire::Message::Clock { tx, unix_ms } => {
+                if let Some(reply) = self.replay(ReplyKind::Clock, tx, monotonic_ms) {
+                    return Some(reply);
+                }
                 let status = match ClockAnchor::new(unix_ms, monotonic_ms) {
                     Ok(anchor) => {
                         self.anchor = Some(anchor);
@@ -154,10 +217,45 @@ impl SyncReceiver {
                     }
                     Err(_) => ACK_INVALID,
                 };
+                self.remember(ReplyKind::Clock, tx, status, monotonic_ms);
                 Some(wire::ack(tx, status))
             }
-            wire::Message::Ack { .. } => None,
+            wire::Message::Ack { .. } | wire::Message::Progress { .. } => None,
         }
+    }
+
+    fn replay(&self, kind: ReplyKind, tx: u32, monotonic_ms: u64) -> Option<wire::Frame> {
+        self.receipts
+            .iter()
+            .rev()
+            .find(|receipt| {
+                receipt.kind == kind
+                    && receipt.tx == tx
+                    && !expired(receipt.accepted_ms, monotonic_ms)
+            })
+            .map(|receipt| wire::ack(tx, receipt.status))
+    }
+
+    fn remember(&mut self, kind: ReplyKind, tx: u32, status: u8, accepted_ms: u64) {
+        if self.receipts.is_full() {
+            self.receipts.pop_front();
+        }
+        let _ = self.receipts.push_back(Receipt {
+            tx,
+            accepted_ms,
+            kind,
+            status,
+        });
+    }
+
+    fn start(&mut self, tx: u32, count: u8, monotonic_ms: u64, reliable: bool) {
+        self.cancel();
+        self.transaction = Some(Transaction {
+            id: tx,
+            expected: usize::from(count),
+            activity_ms: monotonic_ms,
+            reliable,
+        });
     }
 
     fn publish(&mut self) {
@@ -272,6 +370,108 @@ mod tests {
         );
         assert_eq!(receiver.unix_ms(104), Some(NOW + 2));
         assert_eq!(receiver.revision(), 0);
+    }
+
+    #[test]
+    fn reliable_start_retries_keep_staged_records_and_activity_extends_the_deadline() {
+        let mut receiver = SyncReceiver::new();
+        let record = entry(Algorithm::Sha1, b"test secret", 6);
+        let ready = wire::progress(44, wire::READY_STEP, ACK_OK);
+        assert_eq!(
+            receiver.receive(&wire::start(44, 2), 0, no_write),
+            Some(ready.clone())
+        );
+        let first = wire::put(44, 0, &record).unwrap();
+        assert_eq!(
+            receiver.receive(&first, 50_000, no_write),
+            Some(wire::progress(44, 0, ACK_OK))
+        );
+        assert_eq!(
+            receiver.receive(&wire::start(44, 2), 70_000, no_write),
+            Some(ready)
+        );
+        let second = wire::put(44, 1, &record).unwrap();
+        assert_eq!(
+            receiver.receive(&second, 90_000, no_write),
+            Some(wire::progress(44, 1, ACK_OK))
+        );
+        assert_eq!(
+            receiver.receive(&wire::commit(44, NOW), 91_000, |vault| vault.len() == 2),
+            Some(wire::ack(44, ACK_OK))
+        );
+    }
+
+    #[test]
+    fn invalid_or_expired_reliable_transfer_does_not_publish() {
+        let mut receiver = SyncReceiver::new();
+        let record = entry(Algorithm::Sha1, b"test secret", 6);
+        receiver.load(|vault| vault.push(record.clone()).is_ok());
+        receiver.receive(&wire::start(45, 2), 0, no_write);
+        let misordered = wire::put(45, 1, &record).unwrap();
+        assert_eq!(
+            receiver.receive(&misordered, 1, no_write),
+            Some(wire::progress(45, 1, ACK_INVALID))
+        );
+        assert_eq!(
+            receiver.receive(&wire::commit(45, NOW), 2, no_write),
+            Some(wire::ack(45, ACK_NO_TRANSACTION))
+        );
+        receiver.receive(&wire::start(46, 0), 3, no_write);
+        receiver.expire(3 + TRANSACTION_TIMEOUT_MS);
+        assert_eq!(receiver.transaction_activity_ms(), None);
+        assert_eq!(
+            receiver.receive(&wire::commit(46, NOW), 4 + TRANSACTION_TIMEOUT_MS, no_write),
+            Some(wire::ack(46, ACK_NO_TRANSACTION))
+        );
+        assert_eq!(receiver.vault().as_slice(), &[record]);
+        assert_eq!(receiver.revision(), 1);
+    }
+
+    #[test]
+    fn retransmitted_clock_does_not_move_time_back_or_touch_storage() {
+        let mut receiver = SyncReceiver::new();
+        let clock = wire::clock(47, NOW);
+        assert_eq!(
+            receiver.receive(&clock, 100, no_write),
+            Some(wire::ack(47, ACK_OK))
+        );
+        assert_eq!(
+            receiver.receive(&wire::clock(47, NOW + 4_995), 5_100, no_write),
+            Some(wire::ack(47, ACK_OK))
+        );
+        assert_eq!(receiver.unix_ms(5_100), Some(NOW + 5_000));
+        assert_eq!(receiver.revision(), 0);
+        receiver.reset_session();
+        assert_eq!(receiver.unix_ms(0), None);
+    }
+
+    #[test]
+    fn interleaved_clock_and_commit_retries_replay_their_original_outcomes() {
+        let mut receiver = SyncReceiver::new();
+        receiver.receive(&wire::clock(47, NOW), 10, no_write);
+        receiver.receive(&wire::clock(48, NOW + 500), 20, no_write);
+        assert_eq!(
+            receiver.receive(&wire::clock(47, NOW + 5_000), 30, no_write),
+            Some(wire::ack(47, ACK_OK))
+        );
+        assert_eq!(receiver.unix_ms(30), Some(NOW + 510));
+
+        receiver.receive(&wire::start(49, 0), 40, no_write);
+        assert_eq!(
+            receiver.receive(&wire::commit(49, NOW + 520), 41, |_| false),
+            Some(wire::ack(49, ACK_STORAGE_FAILED))
+        );
+        receiver.receive(&wire::start(50, 0), 50, no_write);
+        assert_eq!(
+            receiver.receive(&wire::commit(50, NOW + 530), 51, |_| true),
+            Some(wire::ack(50, ACK_OK))
+        );
+        assert_eq!(
+            receiver.receive(&wire::commit(49, NOW + 5_100), 60, no_write),
+            Some(wire::ack(49, ACK_STORAGE_FAILED))
+        );
+        assert_eq!(receiver.unix_ms(60), Some(NOW + 539));
+        assert_eq!(receiver.revision(), 1);
     }
 
     #[test]
