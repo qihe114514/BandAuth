@@ -1,0 +1,6 @@
+@import 'tailwindcss' source(none);
+
+@import '@claralight-design/react/styles.css';
+@source './claralight/slider.tsx';
+
+:root { color-scheme: normal; }

@@ -169,7 +169,7 @@ unsafe fn build_button(
             66,
             width,
             28,
-            Color::Accent.resolve(),
+            crate::theme::accent_text(),
             Font::Medium24,
         );
         if !subtitle.is_null() {

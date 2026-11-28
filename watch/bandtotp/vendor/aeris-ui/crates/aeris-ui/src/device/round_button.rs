@@ -4,7 +4,7 @@ use canopus_target_private::*;
 
 use crate::{
     geometry::Rect,
-    theme::{self, Color},
+    theme::{self, BitmapRole, Color},
 };
 
 use super::{
@@ -140,7 +140,18 @@ pub unsafe fn create(
             lv::style(root, lv::BG_OPA, 255);
         }
         let face = lv::image(root, face, 0, 0);
-        let glyph = lv::image(root, glyph, (bounds.w - size) / 2, (bounds.h - size) / 2);
+        let (role, foreground) = if options.status == Primary {
+            let foreground = theme::accent_button().map_or(0xD7E8FF, |button| button.foreground);
+            let foreground = if theme::compiled().is_some_and(|theme| !theme.stock_buttons) {
+                foreground
+            } else {
+                Color::PrimaryText.resolve_or(foreground)
+            };
+            (BitmapRole::RoundButton, foreground)
+        } else {
+            (BitmapRole::NeutralButton, Color::PrimaryText.resolve_or(0xDDDDDD))
+        };
+        let glyph = lv::image_with_role(root, glyph, (bounds.w - size) / 2, (bounds.h - size) / 2, role, foreground);
         if face.is_null() || glyph.is_null() {
             lvx_object_delete(root);
             return None;
@@ -151,16 +162,6 @@ pub unsafe fn create(
         if options.position == Center && options.theme == Glass && options.status == Neutral {
             lv::style(face, lv::OPA, 100);
         }
-        lv::recolor(
-            glyph,
-            if options.status == Primary {
-                Color::PrimaryText.resolve_or(
-                    theme::accent_button().map_or(0xD7E8FF, |button| button.foreground),
-                )
-            } else {
-                Color::PrimaryText.resolve_or(0xDDDDDD)
-            },
-        );
         if let Some(on_click) = on_click {
             lvx_object_add_flag(root, lv::CLICKABLE);
             anim::attach(root, bounds.w / 2, bounds.h / 2, anim::Feedback::Scale);

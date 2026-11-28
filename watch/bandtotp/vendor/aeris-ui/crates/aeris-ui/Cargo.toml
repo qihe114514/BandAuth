@@ -35,6 +35,7 @@ redmi-watch-6 = [
 gallery = ["band-10-pro", "gallery-assets"]
 gallery-assets = []
 devbox = ["dep:rolling-digits"]
+theme-compiler = []
 
 [dependencies]
 rolling-digits = { path = "../rolling-digits", optional = true }

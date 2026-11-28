@@ -66,7 +66,11 @@ impl Slider {
             #[cfg(not(target_arch = "wasm32"))]
             let mut themed = [0; 96];
             #[cfg(not(target_arch = "wasm32"))]
-            let thumb_art = assets::horizontal_slider_path(thumb_art, &mut themed).unwrap_or(thumb_art);
+            let thumb_art = if theme::compiled().is_some() {
+                thumb_art
+            } else {
+                assets::horizontal_slider_path(thumb_art, &mut themed).unwrap_or(thumb_art)
+            };
             let thumb = lv::image(parent, thumb_art, layout.thumb.x, layout.thumb.y);
             if caption.is_null() || thumb.is_null() {
                 for object in [track, caption, thumb] {
@@ -127,10 +131,11 @@ impl Slider {
                 }
                 return None;
             }
-            let cancel = band::image(caption, assets::ICON_X, 2, 2);
+            let cancel = lv::image_with_role(caption, assets::ICON_X, 2, 2,
+                theme::BitmapRole::FixedGray, 0x777777);
             if !cancel.is_null() {
                 lvx_image_set_scale(cancel, 34 * 256 / 40, 34 * 256 / 40);
-                lv::recolor(cancel, 0x777777);
+                lvx_object_clear_flag(cancel, lv::CLICKABLE | lv::SCROLLABLE);
             }
             lvx_object_align(thumb, 1, bounds.x, bounds.y);
             if ButtonTheme::default() == ButtonTheme::Glass {
@@ -138,12 +143,18 @@ impl Slider {
                 #[cfg(all(not(target_arch = "wasm32"), feature = "band-11"))]
                 let mut themed_name = [0; b"band11-slide-glass-000000.bin\0".len()];
                 #[cfg(all(not(target_arch = "wasm32"), feature = "band-11"))]
-                let art = assets::themed_slide_glass(&accent, &mut themed_name)
-                    .unwrap_or(art);
+                let art = if theme::compiled().is_some() {
+                    art
+                } else {
+                    assets::themed_slide_glass(&accent, &mut themed_name).unwrap_or(art)
+                };
                 band::image(thumb, art, 0, 0);
             }
-            let arrow = band::image(thumb, assets::BAND11_SLIDE_ARROW, 18, 18);
-            lv::recolor(arrow, foreground);
+            let arrow = lv::image_with_role(thumb, assets::BAND11_SLIDE_ARROW, 18, 18,
+                theme::BitmapRole::Button, foreground);
+            if !arrow.is_null() {
+                lvx_object_clear_flag(arrow, lv::CLICKABLE | lv::SCROLLABLE);
+            }
             bind_thumb(thumb, on_drag);
             Some(Self {
                 thumb,
@@ -308,9 +319,10 @@ pub unsafe fn caption_label(parent: Obj, area: Rect, text: &[u8], icon: &'static
                 lv::style(label, 94, 3);
             }
             if show_icon {
-                let glyph = band::image(caption, icon, area.w - 42, 0);
+                let glyph = lv::image_with_role(caption, icon, area.w - 42, 0,
+                    theme::BitmapRole::SecondaryText, color);
                 if !glyph.is_null() {
-                    lv::recolor(glyph, color);
+                    lvx_object_clear_flag(glyph, lv::CLICKABLE | lv::SCROLLABLE);
                 }
             }
         }

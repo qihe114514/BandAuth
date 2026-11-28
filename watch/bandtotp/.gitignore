@@ -1,3 +1,5 @@
 build/
 dist/
 Cargo.lock
+!/vendor/aeris-ui/Cargo.lock
+!/vendor/aeris-ui/**/Cargo.lock

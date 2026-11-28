@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/aeris-theme-build", "crates/aeris-ui", "crates/cargo-aeris-devbox", "crates/rolling-digits"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"

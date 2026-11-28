@@ -52,7 +52,50 @@ pub(crate) fn load_fonts() {
     font!(6, 22, "clock-22");
 }
 
+pub(crate) fn register_compiled() -> bool {
+    use crate::devbox::bindings::devbox_theme_bitmap;
+
+    if crate::theme::compiled().is_none() {
+        return true;
+    }
+    for index in 0.. {
+        let mut name = [0; 64];
+        let len = unsafe { devbox_theme_bitmap(index, name.as_mut_ptr(), name.len(), core::ptr::null_mut()) };
+        if len == 0 {
+            return true;
+        }
+        let Some(name_len) = name.iter().position(|&byte| byte == 0) else {
+            return false;
+        };
+        let bytes = unsafe { malloc(len).cast::<u8>() };
+        if bytes.is_null() {
+            return false;
+        }
+        unsafe {
+            if devbox_theme_bitmap(index, name.as_mut_ptr(), name.len(), bytes) != len
+                || !gallery_asset(name.as_ptr(), name_len, bytes, len)
+            {
+                free(bytes.cast());
+                return false;
+            }
+        }
+    }
+    unreachable!()
+}
+
 pub(crate) unsafe fn register(name: &str, data: &[u8], scratch: &mut [u8]) -> bool {
+    if crate::theme::compiled().is_some() {
+        let mut alias = [0; 64];
+        let mut logical = [0; 64];
+        if name.len() < logical.len() {
+            logical[..name.len()].copy_from_slice(name.as_bytes());
+            if crate::device::assets::compiled_path(
+                &logical[..=name.len()], crate::theme::BitmapRole::Default, &mut alias,
+            ).is_some() {
+                return true;
+            }
+        }
+    }
     let Some(len) = packed_assets::decoded_len(data) else {
         return false;
     };
@@ -68,7 +111,11 @@ pub(crate) unsafe fn register(name: &str, data: &[u8], scratch: &mut [u8]) -> bo
         offset += chunk.len();
         Some(())
     });
-    if decoded.is_some() {
+    if decoded.is_some() && crate::theme::compiled().is_some() {
+        if unsafe { gallery_asset(name.as_ptr(), name.len(), bytes, len) } {
+            return true;
+        }
+    } else if decoded.is_some() {
         let stock_fill = match name {
             "header-button-primary.bin" => Some([255, 157, 0]),
             "band11-slide-glass.bin" => Some(crate::device::assets::BAND11_SLIDE_GLASS_RGB),

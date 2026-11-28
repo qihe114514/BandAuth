@@ -74,7 +74,7 @@ impl LargeTitle {
                 8,
                 width - 2 * inset,
                 60,
-                Color::Accent.resolve(),
+                crate::theme::accent_text(),
                 Font::Small24,
                 44,
             )
@@ -144,7 +144,7 @@ impl LargeTitle {
                 area,
                 title,
                 Rect::new(inset, 8, width, line),
-                Color::Accent.resolve(),
+                crate::theme::accent_text(),
                 Font::Small24,
             )
         };
@@ -368,7 +368,7 @@ impl HeaderBar {
                     y + if bottom { 14 } else { 0 },
                     w,
                     h,
-                    Color::Accent.resolve(),
+                    crate::theme::accent_text(),
                     Font::Small24,
                     crate::TextSize::Body.pixels(super::display_profile().viewport),
                 );
@@ -512,7 +512,7 @@ impl HeaderBar {
             } else {
                 let area = Rect::new(text_area.x, text_area.bottom(), text_area.w, 32);
                 let label =
-                    lv::label_str(root, title, area, Color::Accent.resolve(), Font::Small24);
+                    lv::label_str(root, title, area, crate::theme::accent_text(), Font::Small24);
                 if label.is_null() {
                     lvx_object_delete(root);
                     return None;
@@ -659,7 +659,7 @@ impl HeaderBar {
                             root,
                             title,
                             Rect::new((bounds.w - width) / 2, 34, width, SHRINKING_SOURCE_HEIGHT),
-                            Color::Accent.resolve(),
+                            crate::theme::accent_text(),
                             source_font,
                         );
                         if !label.is_null() {
@@ -695,7 +695,7 @@ impl HeaderBar {
                             root,
                             title,
                             area,
-                            Color::Accent.resolve(),
+                            crate::theme::accent_text(),
                             Font::Small24,
                         );
                         lv::text_apx_in(
@@ -932,19 +932,27 @@ unsafe fn compact_action(
 ) -> Obj {
     let accent = style == lv::RoundButtonStyle::Accent;
     let color = if accent {
-        Color::Accent
+        crate::theme::primary_icon_button().unwrap().fill
     } else {
-        Color::PrimaryText
+        Color::PrimaryText.resolve()
     };
     let button =
-        unsafe { lv::background(parent, area.w, area.h, color.resolve(), (area.w / 2) as u32) };
+        unsafe { lv::background(parent, area.w, area.h, color, (area.w / 2) as u32) };
     if !button.is_null() {
         unsafe {
             lvx_object_align(button, 1, area.x, area.y);
             lvx_object_clear_flag(button, lv::SCROLLABLE);
             lvx_object_add_flag(button, lv::CLICKABLE);
             let inset = (area.w - ICON_SIZE) / 2;
-            lv::image_child(button, glyph, inset, inset);
+            if accent {
+                let icon = lv::image_with_role(button, glyph, inset, inset,
+                    crate::theme::BitmapRole::Button, crate::theme::primary_button_foreground());
+                if !icon.is_null() {
+                    lvx_object_clear_flag(icon, lv::CLICKABLE);
+                }
+            } else {
+                lv::image_child(button, glyph, inset, inset);
+            }
             lv::inspect_name(button, c"AerisUI.HeaderButton");
             anim::attach(button, area.w / 2, area.h / 2, anim::Feedback::Scale);
         }
@@ -1026,7 +1034,7 @@ unsafe fn new_title(root: Obj, title: &[u8], layout: HeaderLayout) -> Obj {
             y,
             width,
             height,
-            Color::Accent.resolve(),
+            crate::theme::accent_text(),
             Font::Small24,
         )
     };
@@ -1274,10 +1282,10 @@ unsafe fn moving_clock(root: Obj, centered: HeaderLayout) -> (Obj, i32, i32) {
 
 unsafe fn background_half(root: Obj, asset: &[u8], x: i32) -> Obj {
     unsafe {
-        let image = lv::image(root, asset, x, 0);
+        let image = lv::image_with_role(root, asset, x, 0,
+            crate::theme::BitmapRole::Background, Color::Background.resolve());
         if !image.is_null() {
             lvx_object_clear_flag(image, lv::CLICKABLE | lv::SCROLLABLE);
-            lv::recolor(image, Color::Background.resolve());
         }
         image
     }

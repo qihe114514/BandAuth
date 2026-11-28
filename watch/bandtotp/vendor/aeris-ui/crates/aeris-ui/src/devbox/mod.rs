@@ -7,6 +7,10 @@ pub mod bindings;
 
 pub use bindings::{LvxEventCallback, LvxTimerCallback, Obj};
 
+pub(crate) fn leak_theme(theme: crate::theme::CompiledTheme) -> &'static crate::theme::CompiledTheme {
+    std::boxed::Box::leak(std::boxed::Box::new(theme))
+}
+
 /// 向图层检查器报告自定义 LVGL 对象的背景模糊半径，单位为设备像素。
 /// 传入 0 清除标记。组件仍负责在设备预览中绘制自己的模糊。
 ///
@@ -43,7 +47,7 @@ pub unsafe fn boot(start: impl FnOnce(Obj) -> bool) -> i32 {
     }));
     crate::theme::apply_devbox_overrides();
     crate::device::assets::ensure_fonts();
-    if !crate::device::assets::ensure() {
+    if !assets::register_compiled() || !crate::device::assets::ensure() {
         return -1;
     }
     let root = unsafe { bindings::gallery_screen() };

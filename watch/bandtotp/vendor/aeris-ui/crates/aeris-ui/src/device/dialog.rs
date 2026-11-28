@@ -354,7 +354,7 @@ pub unsafe fn confirmation(
     unsafe {
         lv::inspect_name(layers.surface, c"AerisUI.ConfirmDialog");
         for (value, area, color) in [
-            (title, title_area, Color::Accent.resolve()),
+            (title, title_area, crate::theme::accent_text()),
             (message, body_area, Color::PrimaryText.resolve()),
         ] {
             let label = lv::label_str(content, value, area, color, font);
@@ -524,7 +524,7 @@ pub unsafe fn confirm_in(
             safe.y + 88,
             text_width,
             LINE_HEIGHT,
-            Color::Accent.resolve(),
+            crate::theme::accent_text(),
             Font::Medium24,
         );
         lv::text_apx(

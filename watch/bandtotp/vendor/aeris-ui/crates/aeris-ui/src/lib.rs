@@ -37,6 +37,11 @@ pub mod theme;
 pub mod theme_slots;
 pub mod typography;
 
+#[cfg(feature = "theme-compiler")]
+#[doc(hidden)]
+#[path = "device/packed_assets.rs"]
+pub mod theme_asset_decoder;
+
 pub use apx::{Apx, ApxScale};
 pub use assets::{BitmapAsset, ALL as BITMAP_ASSETS};
 pub use header::{

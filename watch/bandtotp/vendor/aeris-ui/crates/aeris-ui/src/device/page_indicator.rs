@@ -43,12 +43,12 @@ pub unsafe fn footer_background(root: Obj) {
 /// Reuses the existing transparent footer gradient at the screen's bottom edge.
 pub unsafe fn footer_background_in(root: Obj, viewport: Viewport) {
     let bounds = FooterLayout::new(viewport).background;
-    let background = unsafe { lv::image(root, assets::FOOTER_BACKGROUND, 0, bounds.y) };
+    let background = unsafe { lv::image_with_role(root, assets::FOOTER_BACKGROUND, 0, bounds.y,
+        crate::theme::BitmapRole::Background, Color::Background.resolve()) };
     if !background.is_null() {
         unsafe {
             lvx_object_clear_flag(background, lv::CLICKABLE | lv::SCROLLABLE);
             lv::inspect_name(background, c"AerisUI.PageIndicatorBackground");
-            lv::recolor(background, Color::Background.resolve());
             lv::style(background, lv::TRANSFORM_PIVOT_X, 0);
             lv::style(background, lv::TRANSFORM_PIVOT_Y, 0);
             lvx_image_set_scale(

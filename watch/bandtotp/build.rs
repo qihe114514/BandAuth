@@ -26,6 +26,7 @@ fn main() {
 
 fn write_theme() {
     const CONFIG: &str = "aeris.config.toml";
+    const COMPILED_THEME: &str = "AERIS_COMPILED_THEME";
     const COLOR_KEYS: [&str; 9] = [
         "background",
         "primary_text",
@@ -38,6 +39,20 @@ fn write_theme() {
         "warning",
     ];
     println!("cargo:rerun-if-changed={CONFIG}");
+    println!("cargo:rerun-if-env-changed={COMPILED_THEME}");
+    if let Some(source) = env::var_os(COMPILED_THEME) {
+        let source = PathBuf::from(source);
+        println!("cargo:rerun-if-changed={}", source.display());
+        let compiled = fs::read_to_string(source).expect("read compiled Aeris theme");
+        let compiled = compiled.replacen("fn apply_theme()", "pub fn apply_theme()", 1);
+        fs::write(
+            PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"))
+                .join("aeris_theme.rs"),
+            compiled,
+        )
+        .expect("write compiled Aeris theme");
+        return;
+    }
     let config: toml::Table = fs::read_to_string(CONFIG)
         .expect("read Aeris configuration")
         .parse()

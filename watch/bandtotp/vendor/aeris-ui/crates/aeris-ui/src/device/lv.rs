@@ -253,10 +253,29 @@ pub unsafe fn image(parent: Obj, path: &[u8], x: i32, y: i32) -> Obj {
         }
         lvx_object_align(object, ALIGN_TOP_LEFT, x, y);
     }
-    if let Some(opacity) = accent_image_opacity(path) {
+    if let Some(opacity) = accent_image_opacity(path).filter(|_| theme::compiled().is_none()) {
         tint(object, theme::Color::Accent.resolve(), opacity);
     }
     object
+}
+
+pub(crate) unsafe fn image_with_role(
+    parent: Obj, path: &[u8], x: i32, y: i32,
+    role: theme::BitmapRole, legacy_color: u32,
+) -> Obj {
+    let mut alias = [0; 64];
+    if let Some(file) = super::assets::compiled_path(path, role, &mut alias) {
+        return unsafe { image(parent, file, x, y) };
+    }
+    let compiled = theme::compiled().is_some();
+    if compiled && role.matches(path) {
+        return core::ptr::null_mut();
+    }
+    let image = unsafe { image(parent, path, x, y) };
+    if !compiled && !image.is_null() {
+        recolor(image, legacy_color);
+    }
+    image
 }
 
 /// 设置当前模块数据目录中的位图，也接受以 NUL 结尾的绝对路径。
@@ -264,12 +283,22 @@ pub unsafe fn image(parent: Obj, path: &[u8], x: i32, y: i32) -> Obj {
 /// # 安全要求
 /// 在 UI 线程调用，且对象必须是有效的 LVGL 图像。
 pub unsafe fn set_image_source(object: Obj, path: &[u8]) -> bool {
+    let mut alias = [0; 64];
+    let path = match super::assets::compiled_path(path, theme::BitmapRole::Default, &mut alias) {
+        Some(alias) => alias,
+        None if theme::compiled().is_some() && theme::BitmapRole::Default.matches(path) => return false,
+        None => path,
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let mut themed = [0; 96];
     #[cfg(not(target_arch = "wasm32"))]
-    let path = match super::assets::themed_round_path(path, &mut themed) {
-        Some(path) => path,
-        None => super::assets::themed_status_path(path, &mut themed).unwrap_or(path),
+    let path = if theme::compiled().is_some() {
+        path
+    } else {
+        match super::assets::themed_round_path(path, &mut themed) {
+            Some(path) => path,
+            None => super::assets::themed_status_path(path, &mut themed).unwrap_or(path),
+        }
     };
     #[cfg(not(target_arch = "wasm32"))]
     let mut buffer = [0; 160];
@@ -535,17 +564,15 @@ pub unsafe fn round_button(
     }
     unsafe {
         lvx_object_clear_flag(root, SCROLLABLE);
-        button.icon = image(root, glyph, inset, inset);
+        let accent = [assets::BUTTON_PRIMARY, round_button::STANDARD_GLASS_ACCENT, round_button::STANDARD_FLAT_ACCENT]
+            .contains(&background);
+        button.icon = if accent {
+            image_with_role(root, glyph, inset, inset, theme::BitmapRole::Button, theme::primary_button_foreground())
+        } else {
+            image(root, glyph, inset, inset)
+        };
         if !button.icon.is_null() {
             lvx_object_clear_flag(button.icon, CLICKABLE | SCROLLABLE);
-            if background == assets::BUTTON_PRIMARY
-                || background == round_button::STANDARD_GLASS_ACCENT
-                || background == round_button::STANDARD_FLAT_ACCENT
-            {
-                if let Some(colors) = theme::primary_icon_button() {
-                    recolor(button.icon, colors.foreground);
-                }
-            }
         }
         inspect_name(root, c"AerisUI.RoundButton");
         if [

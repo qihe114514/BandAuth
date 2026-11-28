@@ -128,9 +128,11 @@ impl CircularProgressIndicator {
             };
             let indicator = Self { track, fill };
             indicator.set_show_background(options.show_background);
-            lv::recolor(track, Color::PrimaryText.resolve());
-            if let Fill::Indeterminate(image) = indicator.fill {
-                lv::recolor(image, Color::Ring.resolve());
+            if crate::theme::compiled().is_none() {
+                lv::recolor(track, Color::PrimaryText.resolve());
+                if let Fill::Indeterminate(image) = indicator.fill {
+                    lv::recolor(image, Color::Ring.resolve());
+                }
             }
             Some(indicator)
         }
@@ -254,7 +256,9 @@ impl Ring {
             atlas: 0,
             steps: 0,
         };
-        ring.set_color(Color::Ring.resolve());
+        if crate::theme::compiled().is_none() {
+            ring.set_color(Color::Ring.resolve());
+        }
         Some(ring)
     }
 

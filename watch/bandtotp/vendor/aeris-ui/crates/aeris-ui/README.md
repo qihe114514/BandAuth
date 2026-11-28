@@ -4,6 +4,9 @@ Aeris UI 是面向 Canopus 的 Rust 组件库。默认构建提供布局、字�
 
 应用的主题配置放在应用根目录，与 `Cargo.toml` 和 `Canopus.toml` 同级。可参考 Gallery 的 [aeris.config.toml](../../examples/gallery/aeris.config.toml) 和 [build.rs](../../examples/gallery/build.rs)。应用构建时校验配置，启动时在创建组件之前调用 `aeris_ui::theme::apply_palette`。调用 `page::button_with_theme` 或设置 `round_button::Options::theme` 可以为单个按钮指定外观。
 
+使用 Canopus 原生打包时，可参考 Gallery 的 `build.sh`。宿主工具 `aeris-theme-build package TARGET CONFIG MANIFEST STAGED OUT` 生成包含 `apply_theme()` 的 Rust 文件、预着色 LVGL 位图和纳入这些位图的临时 Canopus 清单。将生成的 Rust 文件包含到应用并在创建组件前应用主题。内置静态主题位图由设备直接加载，应用仍可以通过动态接口即时设置进度环颜色。
+
+
 | 组件 | 设备端入口 | 资源与使用方 |
 | --- | --- | --- |
 | 页面容器、标题栏、分页 | `page`、`header`、`page_indicator` | 标题栏位图与分页指示器，Timer 和 Gallery |

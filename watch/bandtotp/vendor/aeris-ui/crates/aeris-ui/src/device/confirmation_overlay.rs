@@ -213,10 +213,10 @@ pub unsafe fn show_with_options_in(
         lv::inspect_name(layers.surface, c"AerisUI.ConfirmationOverlay");
         if stock {
             for x in [0, bounds.w / 2] {
-                let shade = lv::image(layers.content, assets::HEADER_BACKGROUND, x, 0);
+                let shade = lv::image_with_role(layers.content, assets::HEADER_BACKGROUND, x, 0,
+                    crate::theme::BitmapRole::Background, Color::Background.resolve());
                 if !shade.is_null() {
                     lvx_object_clear_flag(shade, lv::CLICKABLE | lv::SCROLLABLE);
-                    lv::recolor(shade, Color::Background.resolve());
                 }
             }
         }

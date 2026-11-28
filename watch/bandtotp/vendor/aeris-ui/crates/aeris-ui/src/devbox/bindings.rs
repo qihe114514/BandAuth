@@ -28,6 +28,9 @@ unsafe extern "C" {
         configured: *const u32,
         style: i32,
     ) -> i32;
+    pub(crate) fn devbox_compiled_theme(values: *mut u32, len: usize) -> bool;
+    pub(crate) fn devbox_theme_asset(name: *const u8, len: usize, role: u32, out: *mut u8, capacity: usize) -> usize;
+    pub(crate) fn devbox_theme_bitmap(index: usize, name: *mut u8, capacity: usize, data: *mut u8) -> usize;
     pub fn gallery_now_ms() -> u32;
     pub fn gallery_prefers_reduced_motion() -> bool;
     pub fn gallery_apply_font(object: Obj, family: u32, px: i32) -> i32;

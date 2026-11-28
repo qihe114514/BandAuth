@@ -8,7 +8,7 @@ use canopus_runtime::{fs, mem};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{context, packed_assets};
 
-use crate::theme::{self, AccentButton, Color, StatusArtTint};
+use crate::theme::{self, AccentButton, BitmapRole, Color};
 
 pub(crate) fn round_glass_tint(name: &str) -> Option<(AccentButton, [u8; 3])> {
     let shape = name
@@ -26,33 +26,7 @@ pub(crate) fn round_glass_tint(name: &str) -> Option<(AccentButton, [u8; 3])> {
     Some((accent, stock))
 }
 
-pub(crate) fn status_art_tint(name: &str) -> Option<StatusArtTint> {
-    let kind = name.strip_prefix("status-")
-        .or_else(|| name.strip_prefix("band11-status-"))
-        .or_else(|| name.strip_prefix("card-status-"))?
-        .split(['-', '.'])
-        .next()?;
-    let color = match kind {
-        "success" => Color::Success,
-        "warning" => Color::Warning,
-        "error" => Color::Error,
-        _ => return None,
-    };
-    let rgb = color.resolve();
-    let custom = (rgb != color.default_rgb()).then_some(rgb);
-    let glass = matches!(name, "status-success-icon.bin" | "status-warning-icon.bin" | "status-error-icon.bin");
-    if glass {
-        return Some(StatusArtTint::Icon { rgb: custom, glass: true });
-    }
-    if custom.is_none() {
-        return None;
-    }
-    if name.ends_with("-icon.bin") || name.starts_with("band11-status-") {
-        return Some(StatusArtTint::Icon { rgb: custom, glass: false });
-    }
-    let shift = color.hue_shift();
-    (shift.key() != 0).then_some(StatusArtTint::Rotate(shift))
-}
+pub(crate) use crate::theme::status_art_tint;
 
 pub const HEADER_LEFT: &[u8] = asset_path!("header-left.bin");
 pub const HEADER_RIGHT: &[u8] = asset_path!("header-right.bin");
@@ -429,6 +403,28 @@ pub const ALL: &[(&str, &[u8])] = &[
     asset!("header-icon-pause.bin", "header-icon-pause.bin"),
 ];
 
+pub(crate) fn compiled_path<'a>(name: &[u8], role: BitmapRole, output: &'a mut [u8; 64]) -> Option<&'a [u8]> {
+    theme::compiled()?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let bitmaps = theme::compiled()?.bitmaps;
+        let index = bitmaps.binary_search_by(|bitmap| {
+            bitmap.logical.cmp(name).then_with(|| (bitmap.role as u8).cmp(&(role as u8)))
+        }).ok()?;
+        let bitmap = &bitmaps[index];
+        let path = output.get_mut(..bitmap.file.len())?;
+        path.copy_from_slice(bitmap.file);
+        Some(path)
+    }
+    #[cfg(target_os = "emscripten")]
+    {
+        let len = unsafe {
+            crate::devbox::bindings::devbox_theme_asset(name.as_ptr(), name.len(), role as u32, output.as_mut_ptr(), output.len())
+        };
+        (len > 0).then(|| output.get(..len)).flatten()
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn needs_write(ctx: *const CanopusContext, name: &str, data: &[u8]) -> bool {
     let size = packed_assets::decoded_len(data);
@@ -473,13 +469,16 @@ fn unpack(
 #[cfg(not(target_arch = "wasm32"))]
 /// 将应用提供的压缩位图解包到当前模块的数据目录。
 pub fn ensure_files(entries: &[(&str, &[u8])]) -> bool {
+    ensure_entries(entries.iter().copied())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_entries<'a>(entries: impl Iterator<Item = (&'a str, &'a [u8])>) -> bool {
     let ctx = context();
     if ctx.is_null() {
         return false;
     }
     let mut missing = entries
-        .iter()
-        .copied()
         .filter(|&(name, data)| needs_write(ctx, name, data))
         .peekable();
     if missing.peek().is_none() {
@@ -630,7 +629,23 @@ pub(super) fn themed_slide_glass<'a>(
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn ensure() -> bool {
-    ensure_files(ALL)
+    let Some(theme) = theme::compiled() else {
+        return ensure_files(ALL);
+    };
+    let ctx = context();
+    if ctx.is_null() || !theme.bitmaps.iter().all(|bitmap| {
+        core::ffi::CStr::from_bytes_with_nul(bitmap.file).ok()
+            .and_then(|name| name.to_str().ok())
+            .and_then(|name| fs::stat(ctx, name).ok())
+            .is_some_and(|stat| stat.size == bitmap.size as _)
+    }) {
+        return false;
+    }
+    ensure_entries(ALL.iter().copied().filter(|(name, _)| {
+        !theme.bitmaps.iter().any(|bitmap| {
+            bitmap.role == BitmapRole::Default && bitmap.logical.strip_suffix(b"\0") == Some(name.as_bytes())
+        })
+    }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

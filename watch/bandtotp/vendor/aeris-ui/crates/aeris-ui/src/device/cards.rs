@@ -482,7 +482,9 @@ impl Choice {
                 entry.off = lv::image(control, assets::CARD_SWITCH_OFF_BG, 0, 0);
                 entry.on = lv::image(control, assets::CARD_SWITCH_ON_BG, 0, 0);
                 entry.thumb = lv::image(control, assets::CARD_SWITCH_THUMB, 5, 5);
-                lv::recolor(entry.on, Color::Switch.resolve());
+                if crate::theme::compiled().is_none() {
+                    lv::recolor(entry.on, Color::Switch.resolve());
+                }
                 for object in [entry.off, entry.on, entry.thumb] {
                     if !object.is_null() {
                         lvx_object_clear_flag(object, lv::CLICKABLE | lv::SCROLLABLE);
@@ -614,7 +616,9 @@ impl Choice {
                         entry.off = band::image(control, assets::BAND11_SWITCH_OFF, 0, 0);
                         entry.on = band::image(control, assets::BAND11_SWITCH_ON, 0, 0);
                         entry.thumb = band::image(control, assets::BAND11_SWITCH_THUMB, 4, 4);
-                        lv::recolor(entry.on, Color::Switch.resolve());
+                        if crate::theme::compiled().is_none() {
+                            lv::recolor(entry.on, Color::Switch.resolve());
+                        }
                     }
                 }
                 ChoiceKind::BandRadio => {
