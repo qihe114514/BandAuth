@@ -50,6 +50,7 @@ pub(crate) const INFO_ICON: &[u8] = b"info.bin\0";
 pub(crate) const DELETE_ICON: &[u8] = b"trash-2.bin\0";
 pub(crate) const APP_MARK: &[u8] = b"bandtotp-mark.bin\0";
 pub(crate) const LARGE_APP_MARK: &[u8] = b"bandtotp-mark-large.bin\0";
+pub(crate) const ABOUT_GLOW: &[u8] = b"about-glow.bin\0";
 
 #[derive(Clone, Copy)]
 pub struct ScreenActions {

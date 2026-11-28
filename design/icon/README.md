@@ -19,3 +19,5 @@
 | `watch/bandtotp/assets/bandtotp-mark.bin` | 54 × 54，简化沙漏；插件标题栏也由此生成标图并显示为 24 px |
 
 手环文件沿用项目的 LVGL ARGB8888 格式（12 字节头、像素字节顺序 BGRA、非预乘 alpha）。只导出图标，不把展示页衬底打进手环。
+
+关于页的独立背景位图 `watch/bandtotp/assets/about-glow.bin` 由 `python3 design/icon/export_about_glow.py` 生成；使用相同的玫瑰粉和琥珀黄，向下渐隐为透明。

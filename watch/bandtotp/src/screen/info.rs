@@ -1,9 +1,13 @@
-use aeris_ui::device::{self, page, round_button, text_block};
+use aeris_ui::{
+    device::{self, assets, font, page, round_button, text_block},
+    header::{HeaderLayout, HeaderProps, HeaderVariant, HEADER_HEIGHT},
+};
 
 use super::{
-    lv, mount_list, mount_surface, page_indicator, set_label, title_motion, Callback, Color,
-    DisplayProfile, Font, FooterLayout, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect, Viewport,
-    APP_MARK, LARGE_APP_MARK, NULL, ROW_GAP, TEXT_ALIGN,
+    lv, lvx_image_set_scale, lvx_object_clear_flag, mount_list, mount_surface, page_indicator,
+    set_label, title_motion, Callback, Color, DisplayProfile, Font, FooterLayout, HeaderBar,
+    HeaderOptions, HeaderStyle, Obj, Rect, Viewport, ABOUT_GLOW, APP_MARK, LARGE_APP_MARK, NULL,
+    ROW_GAP, TEXT_ALIGN,
 };
 
 const APP_NAME: &str = "Band TOTP";
@@ -13,6 +17,9 @@ const ONE_LINE: i32 = 104;
 const TWO_LINES: i32 = 140;
 const MARK_SIZE: i32 = 54;
 const LARGE_MARK_SIZE: i32 = 92;
+const GLOW_WIDTH: i32 = 128;
+const GLOW_HEIGHT: i32 = 96;
+const TRANSFORM_ROTATION: u32 = 110;
 
 pub(super) fn mount_about(
     root: Obj,
@@ -68,6 +75,7 @@ pub(super) fn mount_about(
             options,
         )
     };
+    mount_glow(surface, viewport);
     let scroll = if compact { content } else { NULL };
     (!button.is_null()).then_some((surface, title, scroll))
 }
@@ -101,6 +109,108 @@ fn mount_mark(parent: Obj, asset: &[u8], x: i32, y: i32) -> Option<()> {
     }
     unsafe { super::lvx_object_clear_flag(mark, lv::CLICKABLE | lv::SCROLLABLE) };
     Some(())
+}
+
+fn mount_glow(parent: Obj, viewport: Viewport) {
+    let image = unsafe { lv::image(parent, ABOUT_GLOW, 0, 0) };
+    if image.is_null() {
+        return;
+    }
+    let bounds = viewport.bounds();
+    let height = bounds.h * 46 / 100;
+    lv::style(image, lv::TRANSFORM_PIVOT_X, 0);
+    lv::style(image, lv::TRANSFORM_PIVOT_Y, 0);
+    unsafe {
+        lvx_image_set_scale(
+            image,
+            ((bounds.w + 1) * 256 + GLOW_WIDTH - 1) / GLOW_WIDTH,
+            (height * 256 + GLOW_HEIGHT - 1) / GLOW_HEIGHT,
+        );
+        lvx_object_clear_flag(image, lv::CLICKABLE | lv::SCROLLABLE);
+        super::lvx_object_move_to_index(image, 0);
+    }
+}
+
+fn mount_about_header(parent: Obj, viewport: Viewport, on_back: Callback) -> Option<(Obj, i32)> {
+    let bounds = viewport.bounds();
+    let safe = viewport.content();
+    let time = page::clock_bytes();
+    if viewport == DisplayProfile::BAND_11.viewport {
+        let height = 86;
+        let header = unsafe { font::clip(parent, bounds.w, height, 0) }?;
+        let clock = unsafe { font::clip(header, 86, 40, 0) }?;
+        unsafe { super::lvx_object_align(clock, 1, (bounds.w - 86) / 2 + 1, 0) };
+        for (digit, x, y, angle) in [
+            (time[0], 7, 7, -160i32),
+            (time[1], 21, 4, -70),
+            (time[2], 32, 2, 0),
+            (time[3], 43, 4, 70),
+            (time[4], 57, 7, 160),
+        ] {
+            let glyph = unsafe {
+                lv::label(
+                    clock,
+                    &[digit, 0],
+                    x,
+                    y,
+                    22,
+                    30,
+                    Color::PrimaryText.resolve(),
+                    Font::Small24,
+                )
+            };
+            if glyph.is_null() {
+                return None;
+            }
+            lv::text_px(glyph, 22, 30, 1, Font::Small24, 22);
+            lv::style(glyph, lv::TRANSFORM_PIVOT_X, 11);
+            lv::style(glyph, lv::TRANSFORM_PIVOT_Y, 14);
+            lv::style(glyph, TRANSFORM_ROTATION, angle as u32);
+        }
+        return Some((header, height));
+    }
+    if viewport == DisplayProfile::REDMI_WATCH.viewport {
+        let height = 108;
+        let header = unsafe { font::clip(parent, bounds.w, height, 0) }?;
+        unsafe {
+            round_button::create(
+                header,
+                Rect::new(20, 20, 76, 76),
+                round_button::Icon::Back,
+                Default::default(),
+                Some(on_back),
+                0,
+            )?;
+            let (clock, _) = font::clock(header, &time, [96, 26, bounds.w - 126, 32], 3);
+            return (!clock.is_null()).then_some((header, height));
+        }
+    }
+    let layout = HeaderLayout::measure_in(HeaderProps::new("", "", HeaderVariant::Right), safe.w)?;
+    let header = unsafe { font::clip(parent, safe.w, HEADER_HEIGHT, 0) }?;
+    let button = layout.left_button?;
+    let clock = layout.time;
+    unsafe {
+        super::lvx_object_align(header, 1, safe.x, safe.y);
+        let back = lv::round_button_with_style(
+            header,
+            button.x,
+            button.y,
+            assets::ICON_BACK,
+            lv::RoundButtonStyle::Neutral,
+        )
+        .root;
+        if back.is_null() {
+            return None;
+        }
+        lv::bind(back, on_back, 0);
+        let (clock, _) = font::clock(
+            header,
+            &time,
+            [clock.x + 10, clock.y, clock.w - 20, clock.h],
+            3,
+        );
+        (!clock.is_null()).then_some((header, HEADER_HEIGHT))
+    }
 }
 
 fn mount_identity_text(parent: Obj, name: Rect, version: Rect, align: u32) -> Option<()> {
@@ -168,21 +278,24 @@ fn mount_frame(
 ) -> Option<(Obj, Rect, Obj)> {
     let surface = mount_surface(root, viewport)?;
     let band11 = viewport == DisplayProfile::BAND_11.viewport;
-    let options = HeaderOptions {
-        style: HeaderStyle::Navigation,
-        on_left: (!band11).then_some(on_back),
-        ..Default::default()
-    };
-    let stock_title = if animated_title { "" } else { title };
-    let header =
-        unsafe { HeaderBar::new_for_viewport(surface, viewport, stock_title, None, options) }?;
-    let title_layer = if animated_title {
-        title_motion::mount(header.root(), viewport, header.height(), title)?
+    let (header_height, title_layer) = if animated_title {
+        let (header, height) = mount_about_header(surface, viewport, on_back)?;
+        (
+            height,
+            title_motion::mount(header, viewport, height, title)?,
+        )
     } else {
-        NULL
+        let options = HeaderOptions {
+            style: HeaderStyle::Navigation,
+            on_left: (!band11).then_some(on_back),
+            ..Default::default()
+        };
+        let header =
+            unsafe { HeaderBar::new_for_viewport(surface, viewport, title, None, options) }?;
+        (header.height(), NULL)
     };
     let safe = viewport.content();
-    let top = header.height()
+    let top = header_height
         + if viewport == DisplayProfile::BAND_10_PRO.viewport {
             safe.y
         } else {
