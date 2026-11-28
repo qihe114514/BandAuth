@@ -4,9 +4,9 @@
 
 ## 图形规格
 
-- **符号：** 直立的玻璃沙漏表示一组验证码的有限使用时间，不表示实时剩余秒数。两腔沿中轴收成细颈，上腔的浅金砂面在出口处微微下陷，砂流正对下腔的砂堆。侧壁透出圆盘底色，短反光表现玻璃厚度。
-- **取色：** 采用 [Dima Braven / itmeo](https://itmeo.com/) 的 WebGradients [021 True Sunset](https://webgradients.com/gradient/021-pink-to-yellow-linear-gradient-css-background-true-sunset) 的两个色标：玫瑰粉 `#FA709A` 与琥珀黄 `#FEE140`。只引用色值；圆盘混色、暗部、沙漏路径与玻璃材质均单独绘制。CSS 的径向渐变把黄光集中在右上，左侧以莓红压暗。格纹只在左半盘出现，靠近中央时渐隐。
-- **缩小：** 54 和 24 px 共用简化母版，加厚外轮廓与砂流，去掉格纹、反光线与独立砂粒，保留两腔的空隙。圆外透明，无字体或远程素材依赖。
+- **符号：** 米白色沙漏向左倾斜 16°，表示验证码的有限使用时间，不表示实时剩余秒数。主体是一块纯色剪影，用两处镂空刻出腔体和砂堆；上腔砂面在屏幕上近乎水平。无独立底座、投影或高光。
+- **取色：** 采用 [Dima Braven / itmeo](https://itmeo.com/) 的 WebGradients [021 True Sunset](https://webgradients.com/gradient/021-pink-to-yellow-linear-gradient-css-background-true-sunset) 的两个色标：玫瑰粉 `#FA709A` 与琥珀黄 `#FEE140`。只引用色值；CSS 的径向渐变把黄色集中在右上，左侧以莓红压暗。渐变和半幅格纹仅用于背景，沙漏主体不做明暗变化。
+- **缩小：** 54 和 24 px 使用同一剪影，省去格纹和单颗落砂，保留两腔的空隙。圆外透明，无字体或远程素材依赖。
 
 ## 导出
 

@@ -25,20 +25,14 @@
         radial-gradient(ellipse 85% 58% at 0% 60%, #a12e63 0%, #b7335466 54%, transparent 85%),
         linear-gradient(143deg,var(--rose) 11%, #f27972 42%, #df5b49 70%, #963a54);
     }
-    .mark::before, .mark::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none }
+    .mark::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none }
     .mark::before {
       background-image: linear-gradient(90deg,#fff8de45 0 .8%,transparent .8%),linear-gradient(#fff8de45 0 .8%,transparent .8%);
       background-size: 12.5% 12.5%; background-position: 50% 50%;
       mask-image: linear-gradient(108deg,#000 0% 18%,#0009 37%,transparent 53%);
     }
-    .mark::after {
-      box-shadow: inset 0 calc(var(--size)*.005) calc(var(--size)*.007) #fffae2e0,
-                  inset 0 calc(var(--size)*-.014) calc(var(--size)*.018) #81254161,
-                  inset calc(var(--size)*-.015) 0 calc(var(--size)*.036) #ffc77d75;
-      background: radial-gradient(ellipse 74% 63% at 46% 30%,transparent 96.5%,#fff1b124 98%,transparent 100%);
-    }
     .mark svg { display: block; position: relative; width: 100%; height: 100% }
-    .small::before, .small::after { display: none }
+    .small::before { display: none }
     .output { display: none } body:has(.output:target) { background: transparent } body:has(.output:target) main { display: none }
     .output:target { --size: 768px; display: block }
     @media (max-width: 440px) { main { padding: 18px 12px } .board > .mark { --size: 192px } }
@@ -46,38 +40,15 @@
 </head>
 <body>
   <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
-    <path id="vessel" d="M38 30 C38 44 42 51 54 59 C60 63 60 65 54 69 C42 77 38 84 38 98 Q64 103 90 98 C90 84 86 77 74 69 C68 65 68 63 74 59 C86 51 90 44 90 30 Q64 25 38 30Z"/>
-    <linearGradient id="glass" x1="0" x2="1" y1=".25" y2=".38">
-      <stop stop-color="#fff8e6" stop-opacity=".95"/><stop offset=".12" stop-color="#fff4d9" stop-opacity=".58"/><stop offset=".29" stop-color="#ffe1cb" stop-opacity=".13"/><stop offset=".65" stop-color="#ffddbd" stop-opacity=".23"/><stop offset=".86" stop-color="#ab4d65" stop-opacity=".53"/><stop offset="1" stop-color="#fff3d9" stop-opacity=".9"/>
-    </linearGradient>
-    <linearGradient id="lip" x1="0" y1="0" x2=".18" y2="1"><stop stop-color="#fffae9"/><stop offset=".55" stop-color="#ffdeba"/><stop offset="1" stop-color="#d98e78"/></linearGradient>
-    <linearGradient id="sand" x1=".15" y1=".15" x2=".88" y2=".85">
-      <stop stop-color="#fff8d5"/><stop offset=".52" stop-color="#ffdd96"/><stop offset="1" stop-color="#f4a763"/>
-    </linearGradient>
-    <filter id="lift" x="-35%" y="-18%" width="170%" height="150%" color-interpolation-filters="sRGB"><feDropShadow dx=".5" dy="2.3" stdDeviation="2" flood-color="#732745" flood-opacity=".4"/></filter>
-    <g id="grain-bed">
-      <path fill="url(#sand)" d="M44 42 Q55 41 62 44 Q64 45 66 44 Q73 41 83 42 C80 48 76 52 68 57 Q65 59 64 62 Q63 59 60 57 C52 52 47 47 44 42Z"/>
-      <path fill="url(#sand)" d="M42 95 C49 93 53 90 60 83 Q64 79 68 83 C75 90 80 93 86 95 Q65 101 42 95Z"/>
+    <g id="form" transform="rotate(-16 64 64)" fill="#fff4d7">
+      <path fill-rule="evenodd" d="M39 26 H89 Q94 26 94 31 C94 45 83 54 72 62 Q69 64 72 66 C83 74 94 83 94 97 Q94 102 89 102 H39 Q34 102 34 97 C34 83 45 74 56 66 Q59 64 56 62 C45 54 34 45 34 31 Q34 26 39 26Z M42 34 C43 39 45 43 48 46 L77 54 C84 47 87 41 86 34Z M64 69 C52 78 43 86 42 94 H47 L63 84 Q65 83 67 85 L78 94 H86 C85 86 76 77 64 69Z"/>
     </g>
-    <path id="rim" d="M39 24 C50 21 78 21 89 24 C94 25 94 31 89 32 C77 35 51 35 39 32 C34 31 34 25 39 24Z"/>
-    <g id="body" stroke-linejoin="round">
-      <use href="#vessel" fill="url(#glass)" stroke="#ffedce" stroke-width="2.4"/>
-      <use href="#grain-bed"/>
-      <use href="#rim" fill="url(#lip)"/><use href="#rim" transform="translate(0 78) scale(1 .77)" fill="url(#lip)"/>
-    </g>
-    <g id="hourglass" filter="url(#lift)" stroke-linecap="round">
-      <use href="#body"/>
-      <path d="M40 25 Q58 20.7 80 23.4 M41 96.7 Q48 95.4 56 95.2" fill="none" stroke="#fffbed" stroke-width="1.25"/>
-      <path d="M43 36 Q44 42 46.5 45.5 M42 89 Q43 83 47.5 78" fill="none" stroke="#fffbed" stroke-opacity=".85" stroke-width="1.9"/>
-      <path d="M45 42 Q55 41.2 62 44" fill="none" stroke="#fff9dc" stroke-width="1.1"/>
-      <path d="M64 62 V70" stroke="#ffe9ab" stroke-width="1.35"/><circle cx="64" cy="74" r="1" fill="#fff1bd"/>
-    </g>
-    <g id="form" filter="url(#lift)"><use href="#vessel" fill="none" stroke="#fff1d3" stroke-width="5.8"/><use href="#body"/><path d="M64 62 V72" stroke="#fff2c5" stroke-width="2.4" stroke-linecap="round"/></g>
+    <g id="hourglass"><use href="#form"/><circle cx="64.5" cy="74" r="1.55" fill="#fff4d7"/></g>
   </defs></svg>
   <main>
     <header><h1>Band TOTP · 砂时</h1><label><input type="checkbox" checked> 深色衬底</label></header>
     <div class="board">
-      <div class="mark" role="img" aria-label="玫瑰粉与琥珀金的圆盘上，金砂正从透明沙漏的细颈落向底部。"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#hourglass"/></svg></div>
+      <div class="mark" role="img" aria-label="玫瑰粉与琥珀金圆底上，米白色沙漏向左倾斜，镂空处露出砂面和砂堆。"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#hourglass"/></svg></div>
       <div class="sizes" aria-label="实际显示尺寸">
         <figure><div class="mark" style="--size:92px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#hourglass"/></svg></div><figcaption>92 px</figcaption></figure>
         <figure><div class="mark small" style="--size:54px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#form"/></svg></div><figcaption>54 px</figcaption></figure>
