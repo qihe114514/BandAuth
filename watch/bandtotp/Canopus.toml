@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "bandtotp"
-version = "0.1.25"
-version_code = 26
+version = "0.1.26"
+version_code = 27
 kind = "target"
 language = "rust"
 lifecycle = "resident-after-activation"
