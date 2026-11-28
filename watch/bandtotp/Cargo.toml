@@ -1,6 +1,6 @@
 [package]
 name = "bandauth"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 
 [lib]
@@ -10,7 +10,6 @@ crate-type = ["staticlib"]
 default = []
 device = ["dep:aeris-ui", "dep:canopus-abi", "dep:canopus-runtime", "dep:canopus-target-private"]
 target-xiaomi-band-10-pro-3-101-043 = ["device", "aeris-ui/band-10-pro"]
-target-xiaomi-band-11-4-100-155 = ["device", "aeris-ui/band-11", "canopus-target-private/target-xiaomi-band-11-4-100-155"]
 target-xiaomi-band-11-4-100-179 = ["device", "aeris-ui/band-11", "canopus-target-private/target-xiaomi-band-11-4-100-179"]
 devbox = ["dep:aeris-ui", "aeris-ui/devbox"]
 
