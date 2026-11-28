@@ -30,7 +30,7 @@ def sample_glow(pixels, width, height, x, y):
 
 
 def export_scroll_fades(destination, glow, glow_width, glow_height):
-    inset, width, top, height = 12, 188, 66, 32
+    inset, width, top, height = 12, 188, 66, 64
     output = bytearray(bitmap_header(width, height * 2))
     for bottom in (False, True):
         for row in range(height):

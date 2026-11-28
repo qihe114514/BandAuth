@@ -3,7 +3,7 @@ schema = 1
 [module]
 id = "bandtotp"
 version = "1.0.5"
-version_code = 39
+version_code = 40
 kind = "target"
 language = "rust"
 lifecycle = "resident-after-activation"

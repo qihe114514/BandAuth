@@ -23,7 +23,7 @@ const GLOW_HEIGHT: i32 = 96;
 const TRANSFORM_ROTATION: u32 = 110;
 const BAND_11_HEADER_HEIGHT: i32 = 86;
 const SCROLL_TOP_OVERLAP: i32 = 20;
-const SCROLL_FADE_HEIGHT: i32 = 32;
+const SCROLL_FADE_HEIGHT: i32 = 64;
 const ABOUT_SCROLL_FADES: &[u8] = b"about-scroll-fades.bin\0";
 
 pub(super) fn mount_about(
