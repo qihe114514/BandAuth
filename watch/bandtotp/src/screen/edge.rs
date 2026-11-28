@@ -1,10 +1,8 @@
 use super::{
     device, lv, lvx_object_align, lvx_object_clear_flag, lvx_object_set_size, lvx_set_hidden,
-    Color, DisplayProfile, Obj, Rect, Viewport, STEPS,
+    DisplayProfile, Obj, Rect, Viewport, STEPS,
 };
 
-const IMAGE_RECOLOR: u32 = 69;
-const IMAGE_RECOLOR_OPA: u32 = 70;
 const BOTTOM_GAP: i32 = 6;
 const BAND_10_PRO_SIZE: (i32, i32) = bitmap_size(include_bytes!("../../assets/edge-10pro.bin"));
 const BAND_11_SIZE: (i32, i32) = bitmap_size(include_bytes!("../../assets/edge-11.bin"));
@@ -20,7 +18,7 @@ const fn bitmap_size(header: &[u8]) -> (i32, i32) {
 #[derive(Clone, Copy)]
 pub(super) struct Art {
     path: &'static [u8],
-    pub area: Rect,
+    area: Rect,
 }
 
 impl Art {
@@ -64,10 +62,8 @@ impl Progress {
                 return None;
             }
             super::lvx_object_move_to_index(track, 0);
-            for (image, color) in [(track, Color::PrimaryText), (fill, Color::Ring)] {
+            for image in [track, fill] {
                 lvx_object_clear_flag(image, lv::CLICKABLE | lv::SCROLLABLE);
-                lv::style(image, IMAGE_RECOLOR, color.resolve());
-                lv::style(image, IMAGE_RECOLOR_OPA, 255);
             }
             lv::style(track, lv::OPA, 52);
             lvx_set_hidden(clip, 1);

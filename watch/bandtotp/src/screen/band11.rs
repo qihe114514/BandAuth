@@ -2,10 +2,10 @@ use aeris_ui::device::{anim, font, round_button};
 
 use super::{
     assets, brand, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_align,
-    lvx_object_clear_flag, lvx_object_move_to_index, mount_surface, page_indicator, set_label,
-    Callback, Color, DetailLabels, Entry, Font, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect,
-    ScreenActions, Slider, Viewport, DELETE_ICON, HEADER_HEIGHT, HEADER_WIDTH, INFO_ICON,
-    LOGO_SIZE, NO_CODE, ROW_GAP, TEXT_ALIGN,
+    lvx_object_clear_flag, lvx_object_move_to_index, mount_surface, set_label, Callback, Color,
+    DetailLabels, Entry, Font, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect, ScreenActions,
+    Slider, Viewport, DELETE_ICON, HEADER_HEIGHT, HEADER_WIDTH, INFO_ICON, LOGO_SIZE, NO_CODE,
+    ROW_GAP, TEXT_ALIGN,
 };
 
 const CARD_HEIGHT: i32 = 106;
@@ -31,9 +31,7 @@ pub(super) fn list_footer_inset(viewport: Viewport) -> Option<u32> {
 }
 
 pub(super) fn mount_home_header(parent: Obj, viewport: Viewport) -> Option<i32> {
-    let top = mount_header(parent, viewport, "验证码")?;
-    unsafe { page_indicator::footer_background_in(parent, viewport) };
-    Some(top)
+    mount_header(parent, viewport, "验证码")
 }
 
 pub(super) fn mount_list_about(

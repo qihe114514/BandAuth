@@ -3,15 +3,17 @@ import struct
 from pathlib import Path
 
 
-def export(name, screen_width, corner_radius):
-    radius = corner_radius - 8
+STROKE = 8
+
+
+def export(name, flat_width, radius):
     angle = math.radians(42)
     end_x, end_y = radius * math.sin(angle), radius * math.cos(angle)
-    flat = screen_width / 2 - corner_radius
-    half_width = math.ceil(flat + end_x + 2)
-    height = math.ceil(radius - end_y + 4)
+    flat = flat_width / 2
+    half_width = math.ceil(flat + end_x + STROKE / 2)
+    height = math.ceil(radius - end_y + STROKE)
     width = half_width * 2
-    center_y = height - 2 - radius
+    center_y = height - STROKE / 2 - radius
     data = bytearray(struct.pack('<BB5H', 0x19, 0x10, 0, width, height, width * 4, 0))
     for row in range(height):
         for column in range(width):
@@ -23,13 +25,13 @@ def export(name, screen_width, corner_radius):
                 distance = abs(math.hypot(across, down) - radius)
             else:
                 distance = math.hypot(across - end_x, down - end_y)
-            coverage = min(1, max(0, 2.5 - distance))
+            coverage = min(1, max(0, STROKE / 2 + 0.5 - distance))
             data.extend((255, 255, 255, round(255 * coverage)))
     assets = Path(__file__).resolve().parents[2] / 'watch/bandtotp/assets'
     (assets / f'edge-{name}.bin').write_bytes(data)
 
 
 if __name__ == '__main__':
-    export('11', 212, 106)
-    export('10pro', 336, 36)
-    export('rw6', 432, 103)
+    export('11', 0, 106 - 6 - STROKE / 2)
+    export('10pro', 160, 0)
+    export('rw6', 432 - 2 * 103, 103 - 6 - STROKE / 2)

@@ -36,7 +36,6 @@ use crate::brand;
 const ROW_HEIGHT: i32 = 98;
 const ROW_GAP: i32 = 8;
 const LIST_BOTTOM_PADDING: u32 = 18;
-const PROGRESS_LIST_GAP: i32 = 6;
 const LOGO_SIZE: i32 = 52;
 const REDMI_HEADER_HEIGHT: i32 = 108;
 const REDMI_TITLE_Y: i32 = 64;
@@ -172,23 +171,8 @@ impl Screen {
         let navigation = NavigationLayout::new(viewport);
         let list_area = viewport.vertical_content();
         let safe_bottom_inset = (list_area.bottom() - safe.bottom()) as u32;
-        let footer_inset = if viewport == DisplayProfile::BAND_10_PRO.viewport {
-            0
-        } else {
-            FooterLayout::new(viewport).content_inset as u32
-        };
         let edge = edge::Art::for_viewport(viewport);
-        let progress_y = edge.area.y;
-        let footer_height = (list_area.bottom() - progress_y + PROGRESS_LIST_GAP) as u32;
-        let list_bottom_padding = (safe_bottom_inset + LIST_BOTTOM_PADDING)
-            .max(footer_inset)
-            .saturating_sub(footer_height);
-        let list_area = Rect::new(
-            list_area.x,
-            list_area.y,
-            list_area.w,
-            progress_y - PROGRESS_LIST_GAP - list_area.y,
-        );
+        let list_bottom_padding = safe_bottom_inset + LIST_BOTTOM_PADDING;
         let header_bottom = if band11 {
             band11::mount_home_header(home, viewport)?
         } else {
@@ -224,7 +208,6 @@ impl Screen {
         if !band11 {
             if viewport == DisplayProfile::REDMI_WATCH.viewport {
                 mount_redmi_navigation(home, viewport, actions.on_about)?;
-                unsafe { page_indicator::footer_background_in(home, viewport) };
             } else {
                 let header = mount_navigation(root, navigation, actions)?;
                 // Aeris builds three backdrop images before the interactive header controls.
