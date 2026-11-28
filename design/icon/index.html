@@ -46,33 +46,38 @@
 </head>
 <body>
   <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
-    <path id="far" d="M41 31 C40 40 44 45 52 52 L78 75 C86 82 90 88 87 94 Q86 97 81 97 H45 Q41 97 40 94"/>
-    <path id="near" d="M41 95 C39 88 43 82 51 75 L78 51 C85 45 89 38 87 33 Q86 30 81 30 H42 Q40 30 40 32"/>
-    <linearGradient id="smoke" gradientUnits="userSpaceOnUse" x1="47" y1="35" x2="73" y2="100">
-      <stop stop-color="#f7ac8c"/><stop offset=".34" stop-color="#a34a58"/><stop offset=".52" stop-color="#702747"/><stop offset=".72" stop-color="#b95855"/><stop offset=".89" stop-color="#e58e70"/><stop offset="1" stop-color="#ffcfa0"/>
+    <path id="vessel" d="M38 30 C38 44 42 51 54 59 C60 63 60 65 54 69 C42 77 38 84 38 98 Q64 103 90 98 C90 84 86 77 74 69 C68 65 68 63 74 59 C86 51 90 44 90 30 Q64 25 38 30Z"/>
+    <linearGradient id="glass" x1="0" x2="1" y1=".25" y2=".38">
+      <stop stop-color="#fff8e6" stop-opacity=".95"/><stop offset=".12" stop-color="#fff4d9" stop-opacity=".58"/><stop offset=".29" stop-color="#ffe1cb" stop-opacity=".13"/><stop offset=".65" stop-color="#ffddbd" stop-opacity=".23"/><stop offset=".86" stop-color="#ab4d65" stop-opacity=".53"/><stop offset="1" stop-color="#fff3d9" stop-opacity=".9"/>
     </linearGradient>
-    <linearGradient id="opal" gradientUnits="userSpaceOnUse" x1="47" y1="26" x2="73" y2="102">
-      <stop stop-color="#fffeed"/><stop offset=".19" stop-color="#ffdfaa"/><stop offset=".34" stop-color="#ffbb91"/><stop offset=".49" stop-color="#fff3cc"/><stop offset=".72" stop-color="#ffe4bb"/><stop offset=".9" stop-color="#ffccaa"/><stop offset="1" stop-color="#fff1d4"/>
+    <linearGradient id="lip" x1="0" y1="0" x2=".18" y2="1"><stop stop-color="#fffae9"/><stop offset=".55" stop-color="#ffdeba"/><stop offset="1" stop-color="#d98e78"/></linearGradient>
+    <linearGradient id="sand" x1=".15" y1=".15" x2=".88" y2=".85">
+      <stop stop-color="#fff8d5"/><stop offset=".52" stop-color="#ffdd96"/><stop offset="1" stop-color="#f4a763"/>
     </linearGradient>
-    <filter id="lift" x="-50%" y="-40%" width="210%" height="210%" color-interpolation-filters="sRGB"><feDropShadow dx="0.7" dy="3.4" stdDeviation="2.4" flood-color="#792040" flood-opacity=".47"/></filter>
-    <filter id="contact" x="-45%" y="-30%" width="200%" height="180%" color-interpolation-filters="sRGB"><feDropShadow dx=".4" dy="2" stdDeviation="1.25" flood-color="#59213b" flood-opacity=".59"/></filter>
-    <g id="form" fill="none" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-8 64 64)">
-      <g filter="url(#lift)">
-        <path d="M43 33 H84 Q83 45 65 59 Q46 45 43 33Z M64 69 Q79 80 84 93 H44 Q46 84 64 69Z" fill="#ffe9c3" fill-opacity=".20"/>
-        <path d="M50 91 Q54 89 60 84 Q63 81 67 84 L78 91Z" fill="#ffe6b0"/>
-        <use href="#far" stroke="#a95b60" stroke-width="13"/>
-        <use href="#far" stroke="url(#smoke)" stroke-opacity=".88" stroke-width="12" transform="translate(0 -1)"/>
-        <path d="M45 42 Q47 46 55 53 L80 74 M53 91 H79" stroke="#fff1c5" stroke-opacity=".53" stroke-width=".95"/>
-        <g filter="url(#contact)"><use href="#near" stroke="#cc796a" stroke-width="13.3"/><use href="#near" stroke="url(#opal)" stroke-width="12.4" transform="translate(0 -1)"/></g>
-        <path d="M42 23.6 H77 M86 43 Q84 47 78 52 L52 75 Q46 80 44 84" stroke="#fffbea" stroke-opacity=".92" stroke-width="1.25"/>
-      </g>
+    <filter id="lift" x="-35%" y="-18%" width="170%" height="150%" color-interpolation-filters="sRGB"><feDropShadow dx=".5" dy="2.3" stdDeviation="2" flood-color="#732745" flood-opacity=".4"/></filter>
+    <g id="grain-bed">
+      <path fill="url(#sand)" d="M44 42 Q55 41 62 44 Q64 45 66 44 Q73 41 83 42 C80 48 76 52 68 57 Q65 59 64 62 Q63 59 60 57 C52 52 47 47 44 42Z"/>
+      <path fill="url(#sand)" d="M42 95 C49 93 53 90 60 83 Q64 79 68 83 C75 90 80 93 86 95 Q65 101 42 95Z"/>
     </g>
-    <g id="hourglass"><use href="#form"/><g transform="rotate(-8 64 64)" fill="#ffefc8"><circle cx="63.5" cy="73" r="1.15"/><circle cx="63.5" cy="78" r=".8"/></g></g>
+    <path id="rim" d="M39 24 C50 21 78 21 89 24 C94 25 94 31 89 32 C77 35 51 35 39 32 C34 31 34 25 39 24Z"/>
+    <g id="body" stroke-linejoin="round">
+      <use href="#vessel" fill="url(#glass)" stroke="#ffedce" stroke-width="2.4"/>
+      <use href="#grain-bed"/>
+      <use href="#rim" fill="url(#lip)"/><use href="#rim" transform="translate(0 78) scale(1 .77)" fill="url(#lip)"/>
+    </g>
+    <g id="hourglass" filter="url(#lift)" stroke-linecap="round">
+      <use href="#body"/>
+      <path d="M40 25 Q58 20.7 80 23.4 M41 96.7 Q48 95.4 56 95.2" fill="none" stroke="#fffbed" stroke-width="1.25"/>
+      <path d="M43 36 Q44 42 46.5 45.5 M42 89 Q43 83 47.5 78" fill="none" stroke="#fffbed" stroke-opacity=".85" stroke-width="1.9"/>
+      <path d="M45 42 Q55 41.2 62 44" fill="none" stroke="#fff9dc" stroke-width="1.1"/>
+      <path d="M64 62 V70" stroke="#ffe9ab" stroke-width="1.35"/><circle cx="64" cy="74" r="1" fill="#fff1bd"/>
+    </g>
+    <g id="form" filter="url(#lift)"><use href="#vessel" fill="none" stroke="#fff1d3" stroke-width="5.8"/><use href="#body"/><path d="M64 62 V72" stroke="#fff2c5" stroke-width="2.4" stroke-linecap="round"/></g>
   </defs></svg>
   <main>
     <header><h1>Band TOTP · 砂时</h1><label><input type="checkbox" checked> 深色衬底</label></header>
     <div class="board">
-      <div class="mark" role="img" aria-label="玫瑰粉与琥珀金的圆盘上，两段玻璃带交叠成沙漏。"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#hourglass"/></svg></div>
+      <div class="mark" role="img" aria-label="玫瑰粉与琥珀金的圆盘上，金砂正从透明沙漏的细颈落向底部。"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#hourglass"/></svg></div>
       <div class="sizes" aria-label="实际显示尺寸">
         <figure><div class="mark" style="--size:92px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#hourglass"/></svg></div><figcaption>92 px</figcaption></figure>
         <figure><div class="mark small" style="--size:54px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#form"/></svg></div><figcaption>54 px</figcaption></figure>
