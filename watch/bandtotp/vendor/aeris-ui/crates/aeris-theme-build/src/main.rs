@@ -3,7 +3,7 @@ mod bitmaps;
 use aeris_ui::theme::{self, AccentButton, ButtonTheme, Color, Rgb};
 use material_colors::{color::Rgb as HctRgb, hct::Hct};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, env, error::Error, fs, io, path::Path};
+use std::{collections::BTreeMap, env, error::Error, fs, io, path::Path, process::Command};
 
 const TONES: [u8; 9] = [8, 20, 35, 45, 55, 65, 78, 90, 98];
 const COLOR_KEYS: [&str; 9] = [
@@ -206,10 +206,10 @@ fn main() -> Result<()> {
         }
         [command, target, output] if command == "compile" => {
             let theme = resolve(serde_json::from_reader(io::stdin().lock())?)?;
-            bitmaps::compile(&theme, target, Path::new(output), None)?;
+            bitmaps::compile(&theme, target, Path::new(output), None, &[])?;
         }
-        [command, target, config, manifest, staged, output, allowlist @ ..]
-            if command == "package" && allowlist.len() <= 1 => {
+        [command, target, config, manifest, staged, output, options @ ..]
+            if command == "package" => {
             #[derive(Deserialize)]
             struct Config {
                 #[serde(default)]
@@ -219,27 +219,54 @@ fn main() -> Result<()> {
             let theme = resolve(config.theme)?;
             let staged = Path::new(staged);
             let output = Path::new(output);
-            let selection = allowlist
+            let selection = options
                 .first()
                 .map(|path| {
                     let selection = toml::from_str::<bitmaps::Selection>(&fs::read_to_string(path)?)?;
                     selection.for_target(target)
                 })
                 .transpose()?;
-            let files = bitmaps::compile(&theme, target, output, selection)?;
             let mut manifest: toml::Value = toml::from_str(&fs::read_to_string(manifest)?)?;
             let resources = manifest.as_table_mut().ok_or("无效 Canopus 清单")?
                 .entry("resources").or_insert_with(|| toml::Value::Table(Default::default()));
             let values = resources.as_table_mut().ok_or("无效资源表")?
                 .entry("files").or_insert_with(|| toml::Value::Array(Vec::new()));
             let files_out = values.as_array_mut().ok_or("无效资源文件列表")?;
-            let relative = output.strip_prefix(staged.parent().ok_or("缺少清单目录")?)?;
+            let root = staged.parent().ok_or("缺少清单目录")?;
+            let relative = output.strip_prefix(root)?;
+            let packer = options.get(1);
+            let mut app_bitmaps = Vec::new();
+            if packer.is_some() {
+                let keep_raw = &options[2..];
+                files_out.retain(|resource| {
+                    if let Some(path) = resource.as_str().filter(|path| {
+                        path.ends_with(".bin") && !keep_raw.iter().any(|raw| raw.as_str() == *path)
+                    }) {
+                        app_bitmaps.push(root.join(path));
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            let files = bitmaps::compile(&theme, target, output, selection, &app_bitmaps)?;
+            if let Some(packer) = packer {
+                let status = Command::new("node")
+                    .arg("--experimental-strip-types")
+                    .arg(packer)
+                    .args(files.iter().map(|file| output.join(file)))
+                    .status()?;
+                if !status.success() {
+                    return Err(format!("位图压缩失败: {status}").into());
+                }
+            }
             for file in files {
+                let file = if packer.is_some() { format!("{file}.lz4") } else { file };
                 files_out.push(toml::Value::String(relative.join(file).to_str().ok_or("无效资源路径")?.into()));
             }
             fs::write(staged, toml::to_string(&manifest)?)?;
         }
-        _ => return Err("用法：aeris-theme-build palette | compile TARGET OUT | package TARGET CONFIG MANIFEST STAGED OUT [BITMAPS]".into()),
+        _ => return Err("用法：aeris-theme-build palette | compile TARGET OUT | package TARGET CONFIG MANIFEST STAGED OUT [BITMAPS [PACKER [RAW_BITMAP ...]]]".into()),
     }
     Ok(())
 }

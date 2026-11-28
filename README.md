@@ -40,7 +40,7 @@ cargo build --manifest-path companion/Cargo.toml --target wasm32-wasip2 --releas
 
 手环发布包按设备单独构建，以避免把其他设备的 ELF 带进安装包。Band 11 当前仅支持固件 `4.100.179`；Band 11 `4.100.155` 和 REDMI Watch 6 不包含在发布包中。两个包都沿用 `bandtotp` 模块 ID，按设备和固件选装其中一个。
 
-使用 Canopus CLI `0.2.1`、SDK 修订 `b12b70d35b74f7bfabb447517aa77afbc4dd2746` 和 Rust 目标 `thumbv8m.main-none-eabi`。发布时同步更新 `Cargo.toml` 和三份 Canopus 清单的版本号，并递增三份 Canopus 清单的 `version_code`。
+使用 Canopus CLI `0.2.1`、SDK 修订 `b12b70d35b74f7bfabb447517aa77afbc4dd2746`、Rust 目标 `thumbv8m.main-none-eabi` 和 Node.js 22.18 以上版本。发布时同步更新 `Cargo.toml` 和三份 Canopus 清单的版本号，并递增三份 Canopus 清单的 `version_code`。
 
 ```bash
 cd watch/bandtotp
@@ -49,6 +49,8 @@ cd watch/bandtotp
 ```
 
 发布构建仅打包 `watch/bandtotp/aeris-bitmaps.toml` 中按设备列出的 Aeris 位图，不在 ELF 中嵌入库存素材。列表中不带后缀的条目使用原始像素，带 `:角色` 的条目在构建时着色。修改原生页面所用的组件或按钮样式时，请同步更新列表；DevBox 不受此列表限制。
+
+除启动器图标外，位图按内容去重并无损压缩；固件首次显示时将其解压到模块数据目录，之后复用。发布脚本仅在包通过 Canopus 校验且不超过 1,000,000 字节时替换最终产物。
 
 主题色和 Band 10 Pro、Band 11、REDMI Watch 6 的预览配置集中在 `watch/bandtotp/aeris.config.toml`。按 [Aeris DevBox 文档](watch/bandtotp/vendor/aeris-ui/devbox/README.md)准备工具链。启动器和项目使用同一 [Aeris UI 修订](watch/bandtotp/vendor/aeris-ui/UPSTREAM.md)，在仓库根目录运行：
 

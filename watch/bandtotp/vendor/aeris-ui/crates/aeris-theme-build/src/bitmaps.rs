@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use super::{Resolved, Result, UNSET};
@@ -181,11 +181,25 @@ fn rust_theme(theme: &Resolved, bitmaps: &[Entry]) -> String {
     source
 }
 
+fn store_bitmap(output: &Path, files: &mut BTreeSet<String>, data: &[u8]) -> Result<String> {
+    let hash = Sha256::digest(data);
+    let digest = hash[..16].iter().fold(String::new(), |mut value, byte| {
+        write!(value, "{byte:02x}").unwrap();
+        value
+    });
+    let file = format!("aeris-{digest}.bin");
+    if files.insert(file.clone()) {
+        fs::write(output.join(&file), data)?;
+    }
+    Ok(file)
+}
+
 pub(super) fn compile(
     theme: &Resolved,
     target: &str,
     output: &Path,
     mut requested: Option<BTreeSet<String>>,
+    app_bitmaps: &[PathBuf],
 ) -> Result<Vec<String>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../aeris-ui/assets");
     let mut sources = fs::read_dir(root)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -253,15 +267,7 @@ pub(super) fn compile(
             if let Some(role) = role {
                 paint(&logical, role, theme, data[12..].as_chunks_mut::<4>().0);
             }
-            let hash = Sha256::digest(&data);
-            let digest = hash[..16].iter().fold(String::new(), |mut s, byte| {
-                write!(s, "{byte:02x}").unwrap();
-                s
-            });
-            let file = format!("aeris-{digest}.bin");
-            if files.insert(file.clone()) {
-                fs::write(output.join(&file), &data)?;
-            }
+            let file = store_bitmap(output, &mut files, &data)?;
             bitmaps.push(Entry {
                 logical: logical.clone(),
                 role: role.unwrap_or(BitmapRole::Default) as u8,
@@ -277,7 +283,26 @@ pub(super) fn compile(
         )
         .into());
     }
+    for path in app_bitmaps {
+        let logical = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("无效资源文件名")?;
+        let data = fs::read(path)?;
+        bitmaps.push(Entry {
+            logical: logical.to_owned(),
+            role: BitmapRole::Default as u8,
+            file: store_bitmap(output, &mut files, &data)?,
+            size: data.len(),
+        });
+    }
     bitmaps.sort_unstable_by(|a, b| a.logical.cmp(&b.logical).then_with(|| a.role.cmp(&b.role)));
+    if bitmaps
+        .windows(2)
+        .any(|pair| pair[0].logical == pair[1].logical && pair[0].role == pair[1].role)
+    {
+        return Err("位图资源文件名和角色重复".into());
+    }
     fs::write(output.join("aeris_theme.rs"), rust_theme(theme, &bitmaps))?;
     let mut values = vec![match theme.style {
         ButtonTheme::Glass => 1,
@@ -362,7 +387,7 @@ mod tests {
             "timer-ring-detail-0.bin".to_owned(),
             "timer-ring-detail-0.bin:Default".to_owned(),
         ]);
-        let result = compile(&theme, "preview", &output, Some(selection));
+        let result = compile(&theme, "preview", &output, Some(selection), &[]);
         let emitted_manifest = output.join("manifest.json").exists();
         fs::remove_dir_all(&output).unwrap();
 

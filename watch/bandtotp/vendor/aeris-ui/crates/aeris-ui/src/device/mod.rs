@@ -60,15 +60,17 @@ macro_rules! asset_path {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn image_path<'a>(name: &'a [u8], output: &'a mut [u8]) -> Option<&'a [u8]> {
-    CStr::from_bytes_with_nul(name).ok()?;
+    let file = CStr::from_bytes_with_nul(name).ok()?;
     if name.starts_with(b"/") {
         return Some(name);
     }
-    let ctx = unsafe { context().as_ref()? };
+    let context = context();
+    let ctx = unsafe { context.as_ref()? };
     if ctx.module_id.is_null() {
         return None;
     }
     let module_id = unsafe { CStr::from_ptr(ctx.module_id) }.to_bytes();
+    assets::ensure_cached_bitmap(context, file.to_str().ok()?)?;
     write_image_path(module_id, name, output)
 }
 

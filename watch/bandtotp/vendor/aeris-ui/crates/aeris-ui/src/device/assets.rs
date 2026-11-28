@@ -1,7 +1,7 @@
 //! 按需将压缩素材还原为固件可读的 LVGL 位图。
 
 #[cfg(not(target_arch = "wasm32"))]
-use canopus_abi::{CanopusContext, FS_CREATE, FS_TRUNC, FS_WRITE};
+use canopus_abi::{CanopusContext, FS_CREATE, FS_READ, FS_TRUNC, FS_WRITE};
 #[cfg(not(target_arch = "wasm32"))]
 use canopus_runtime::{fs, mem};
 
@@ -179,6 +179,8 @@ macro_rules! asset {
 
 const PACKAGED_BITMAPS: bool = !cfg!(any(test, target_arch = "wasm32"))
     && option_env!("AERIS_PACKAGED_BITMAPS").is_some();
+#[cfg(not(target_arch = "wasm32"))]
+const PACKED_RESOURCES: bool = option_env!("AERIS_PACKED_RESOURCES").is_some();
 
 pub const ALL: &[(&str, &[u8])] = if PACKAGED_BITMAPS { &[] } else { STOCK };
 
@@ -444,14 +446,27 @@ fn unpack(
     scratch: &mut [u8],
     shade: impl FnMut(&mut [u8]),
 ) -> bool {
+    let mut shade = shade;
+    publish_bitmap(ctx, name, |emit| {
+        packed_assets::decode(data, scratch, |chunk| {
+            shade(chunk);
+            emit(chunk)
+        })
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn publish_bitmap(
+    ctx: *const CanopusContext,
+    name: &str,
+    decode: impl FnOnce(&mut dyn FnMut(&mut [u8]) -> Option<()>) -> Option<()>,
+) -> bool {
     // 页面和启动器均在 UI 线程发布，可复用同一个临时文件。
     const STAGING: &str = "asset.unpack";
     let Ok(mut file) = fs::File::open(ctx, STAGING, FS_WRITE | FS_CREATE | FS_TRUNC) else {
         return false;
     };
-    let mut shade = shade;
-    let written = packed_assets::decode(data, scratch, |chunk| {
-        shade(chunk);
+    let written = decode(&mut |chunk| {
         let mut chunk: &[u8] = chunk;
         while !chunk.is_empty() {
             let count = file.write(chunk).ok()?;
@@ -475,6 +490,51 @@ fn unpack(
 /// 将应用提供的压缩位图解包到当前模块的数据目录。
 pub fn ensure_files(entries: &[(&str, &[u8])]) -> bool {
     ensure_entries(entries.iter().copied())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn ensure_cached_bitmap(ctx: *const CanopusContext, name: &str) -> Option<()> {
+    if !PACKED_RESOURCES || !name.starts_with("aeris-") {
+        return Some(());
+    }
+    if fs::stat(ctx, name).is_ok() {
+        return Some(());
+    }
+    let mut path = [0; 64];
+    let path = path.get_mut(..name.len().checked_add(4)?)?;
+    path[..name.len()].copy_from_slice(name.as_bytes());
+    path[name.len()..].copy_from_slice(b".lz4");
+    let mut source = fs::File::open(ctx, core::str::from_utf8(path).ok()?, FS_READ).ok()?;
+    let capacity = packed_assets::BLOCK_SIZE + packed_assets::ENCODED_BLOCK_SIZE;
+    let buffer = mem::alloc(ctx, capacity);
+    if buffer.is_null() {
+        return None;
+    }
+    let success = unsafe {
+        buffer.write_bytes(0, capacity);
+        let buffer = core::slice::from_raw_parts_mut(buffer, capacity);
+        let (scratch, encoded) = buffer.split_at_mut(packed_assets::BLOCK_SIZE);
+        publish_bitmap(ctx, name, |emit| {
+            packed_assets::decode_stream(
+                |mut data| {
+                    while !data.is_empty() {
+                        let count = source.read(data).ok()?;
+                        if count == 0 {
+                            return None;
+                        }
+                        data = data.get_mut(count..)?;
+                    }
+                    Some(())
+                },
+                encoded,
+                scratch,
+                emit,
+            )?;
+            (source.read(&mut [0]).ok()? == 0).then_some(())
+        })
+    };
+    mem::free(ctx, buffer);
+    success.then_some(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -638,6 +698,9 @@ pub fn ensure() -> bool {
         return !PACKAGED_BITMAPS && ensure_files(ALL);
     };
     let ctx = context();
+    if PACKED_RESOURCES {
+        return !ctx.is_null();
+    }
     if ctx.is_null() || !theme.bitmaps.iter().all(|bitmap| {
         core::ffi::CStr::from_bytes_with_nul(bitmap.file).ok()
             .and_then(|name| name.to_str().ok())
