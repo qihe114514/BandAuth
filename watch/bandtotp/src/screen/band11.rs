@@ -9,6 +9,7 @@ use super::{
 
 const EDGE_MARGIN: i32 = 4;
 const ACTION_ICON_SIZE: i32 = 40;
+const CODE_CIRCLE_SIZE: i32 = 168;
 const IMAGE_RECOLOR: u32 = 69;
 const IMAGE_RECOLOR_OPA: u32 = 70;
 
@@ -52,12 +53,16 @@ pub(super) fn mount_detail(
     actions: ScreenActions,
 ) -> Option<(Obj, DetailLabels)> {
     let parent = mount_surface(root, viewport)?;
+    lv::style(parent, lv::BG_OPA, 0);
     let top = mount_header(parent, viewport, "详情")?;
+    let bounds = viewport.bounds();
+    let circle_x = bounds.center_x() - CODE_CIRCLE_SIZE / 2;
+    let circle_y = bounds.center_y() - CODE_CIRCLE_SIZE / 2 + 12;
     let safe = viewport.content();
     let area = safe.horizontal_inset(8)?;
     let brand = label(
         parent,
-        Rect::new(area.x, top + 14, area.w, 34),
+        Rect::new(area.x, top + 16, area.w, 34),
         "",
         Color::PrimaryText,
         Font::Medium24,
@@ -66,38 +71,31 @@ pub(super) fn mount_detail(
     )?;
     let account = label(
         parent,
-        Rect::new(safe.x, top + 50, safe.w, 58),
+        Rect::new(safe.x, top + 50, safe.w, 34),
         "",
         Color::SecondaryText,
         Font::Small24,
         22,
         2,
     )?;
+    let circle = unsafe {
+        font::clip(
+            parent,
+            CODE_CIRCLE_SIZE,
+            CODE_CIRCLE_SIZE,
+            (CODE_CIRCLE_SIZE / 2) as u32,
+        )
+    }?;
+    unsafe { lvx_object_align(circle, 1, circle_x, circle_y) };
+    lv::style(circle, super::BG_COLOR, super::ROW_BACKGROUND);
+    lv::style(circle, lv::BG_OPA, 225);
     let code = label(
-        parent,
-        Rect::new(area.x, top + 114, area.w, 45),
+        circle,
+        Rect::new(6, (CODE_CIRCLE_SIZE - 42) / 2, CODE_CIRCLE_SIZE - 12, 42),
         NO_CODE,
         Color::PrimaryText,
         Font::Demibold32,
-        30,
-        2,
-    )?;
-    let remaining = label(
-        parent,
-        Rect::new(area.x, top + 188, area.w, 30),
-        "",
-        Color::SecondaryText,
-        Font::Small24,
-        22,
-        2,
-    )?;
-    let message = label(
-        parent,
-        Rect::new(safe.x, top + 229, safe.w, 30),
-        "",
-        Color::Error,
-        Font::Small24,
-        22,
+        28,
         2,
     )?;
     mount_footer_action(
@@ -107,13 +105,21 @@ pub(super) fn mount_detail(
         round_button::Status::Neutral,
         actions.on_delete,
     )?;
+    let message = label(
+        parent,
+        Rect::new(safe.x, circle_y + CODE_CIRCLE_SIZE + 12, safe.w, 34),
+        "",
+        Color::Error,
+        Font::Small24,
+        22,
+        2,
+    )?;
     Some((
         parent,
         DetailLabels {
             brand,
             account,
             code,
-            remaining,
             message,
         },
     ))
@@ -125,6 +131,7 @@ pub(super) fn mount_delete(
     actions: ScreenActions,
 ) -> Option<(Obj, Slider)> {
     let parent = mount_surface(root, viewport)?;
+    lv::style(parent, lv::BG_OPA, 0);
     let options = HeaderOptions {
         style: HeaderStyle::Left,
         on_right: Some(actions.on_cancel_delete),

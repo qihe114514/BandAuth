@@ -132,6 +132,14 @@ pub(super) unsafe fn layers_in(parent: Obj, viewport: Viewport) -> Option<Layers
     Some(layers)
 }
 
+/// Creates full-screen dialog layers with the viewport's shape and fallback opacity.
+///
+/// # Safety
+/// Call on the UI thread with a live parent that covers the viewport.
+pub unsafe fn layers_for_viewport(parent: Obj, viewport: Viewport) -> Option<Layers> {
+    unsafe { layers_in(parent, viewport) }
+}
+
 pub(super) unsafe fn dismissible_layers(parent: Obj, viewport: Viewport) -> Option<Layers> {
     let layers = unsafe { layers_in(parent, viewport) }?;
     lv::bind(layers.surface, dismiss_surface, layers.surface as usize);

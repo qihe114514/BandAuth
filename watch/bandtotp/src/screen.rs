@@ -3,9 +3,11 @@ use aeris_ui::{
     device::{
         self, assets,
         confirm_slider::Slider,
+        dialog,
         header::{self, HeaderBar, HeaderOptions, HeaderStyle},
         lv::{self, Font, Obj},
         page, page_indicator,
+        progress_ring::Ring,
     },
     geometry::{DisplayProfile, Rect, Viewport},
     header::{HEADER_HEIGHT, HEADER_WIDTH},
@@ -39,6 +41,7 @@ const COMPACT_ROW_HEIGHT: i32 = 122;
 const ROW_GAP: i32 = 8;
 const ROW_INSET: i32 = 16;
 const COMPACT_ICON_SIZE: i32 = 40;
+const DETAIL_RING_SIZE: i32 = 324;
 const ROW_CODE_END_INSET: i32 = 10;
 const ROW_BACKGROUND: u32 = 0x242424;
 const ROW_TITLE: u32 = 0xB8B8B8;
@@ -111,12 +114,13 @@ pub struct Screen {
     main: Obj,
     home: Obj,
     list: Obj,
+    overlay: dialog::Layers,
     detail: Obj,
+    delete: Obj,
     about: Obj,
     shared_header: Option<(Obj, Obj)>,
     about_scroll: Obj,
     build_info: Obj,
-    delete_overlay: Obj,
     delete_open: bool,
     list_area: Rect,
     list_inset: i32,
@@ -128,9 +132,10 @@ pub struct Screen {
     detail_brand: Obj,
     detail_account: Obj,
     detail_code: Obj,
-    detail_remaining: Obj,
     detail_message: Obj,
+    delete_failed: bool,
     progress: edge::Progress,
+    detail_ring: Option<Ring>,
     slider: Slider,
     revision: u32,
     detail_index: Option<usize>,
@@ -144,7 +149,6 @@ struct DetailLabels {
     brand: Obj,
     account: Obj,
     code: Obj,
-    remaining: Obj,
     message: Obj,
 }
 
@@ -188,14 +192,16 @@ impl Screen {
             navigation.bottom
         };
         let list_inset = header_bottom + ROW_GAP;
-        let (detail, labels, delete_overlay, slider) = if band11 {
-            let (detail, labels) = band11::mount_detail(root, viewport, actions)?;
-            let (delete_overlay, slider) = band11::mount_delete(root, viewport, actions)?;
-            (detail, labels, delete_overlay, slider)
+        let overlay = unsafe { dialog::layers_for_viewport(root, viewport) }?;
+        let (detail, labels, detail_ring, delete, slider) = if band11 {
+            let (detail, labels) = band11::mount_detail(overlay.content, viewport, actions)?;
+            let (delete, slider) = band11::mount_delete(overlay.content, viewport, actions)?;
+            (detail, labels, None, delete, slider)
         } else {
-            let (detail, labels) = Self::mount_legacy_detail(root, viewport, actions)?;
-            let (delete_overlay, slider) = Self::mount_legacy_delete(root, viewport, actions)?;
-            (detail, labels, delete_overlay, slider)
+            let (detail, labels, ring) =
+                Self::mount_ring_detail(overlay.content, viewport, actions)?;
+            let (delete, slider) = Self::mount_legacy_delete(overlay.content, viewport, actions)?;
+            (detail, labels, Some(ring), delete, slider)
         };
 
         let notice = unsafe {
@@ -230,12 +236,13 @@ impl Screen {
             main,
             home,
             list: NULL,
+            overlay,
             detail,
+            delete,
             about,
             shared_header,
             about_scroll,
             build_info,
-            delete_overlay,
             delete_open: false,
             list_area,
             list_inset,
@@ -253,9 +260,10 @@ impl Screen {
             detail_brand: labels.brand,
             detail_account: labels.account,
             detail_code: labels.code,
-            detail_remaining: labels.remaining,
             detail_message: labels.message,
+            delete_failed: false,
             progress,
+            detail_ring,
             slider,
             revision: u32::MAX,
             detail_index: None,
@@ -268,13 +276,13 @@ impl Screen {
         Some(screen)
     }
 
-    fn mount_legacy_detail(
+    fn mount_ring_detail(
         root: Obj,
         viewport: Viewport,
         actions: ScreenActions,
-    ) -> Option<(Obj, DetailLabels)> {
+    ) -> Option<(Obj, DetailLabels, Ring)> {
         let safe = viewport.content();
-        let (detail, detail_top) = mount_page(
+        let (detail, _) = mount_page(
             root,
             viewport,
             "详情",
@@ -282,94 +290,39 @@ impl Screen {
             true,
             Some((DELETE_ICON, actions.on_delete)),
         )?;
-        let inset = if safe.w < 240 { 8 } else { 16 };
-        let detail_width = safe.w - inset * 2;
-        let detail_brand = unsafe {
-            lv::label(
-                detail,
-                b"\0",
-                safe.x + inset,
-                detail_top + 5,
-                detail_width,
-                38,
-                Color::Accent.resolve(),
-                Font::Medium24,
-            )
-        };
-        let detail_account = unsafe {
-            lv::label(
-                detail,
-                b"\0",
-                safe.x + inset,
-                detail_top + 47,
-                detail_width,
-                32,
-                Color::SecondaryText.resolve(),
-                Font::Small24,
-            )
-        };
-        let code_font = if safe.w < 240 {
-            Font::Medium28
-        } else {
-            Font::Demibold32
-        };
-        let detail_code = unsafe {
-            lv::label(
-                detail,
-                b"\0",
-                safe.x + inset,
-                detail_top + 108,
-                detail_width,
-                58,
-                Color::PrimaryText.resolve(),
-                code_font,
-            )
-        };
-        let detail_remaining = unsafe {
-            lv::label(
-                detail,
-                b"\0",
-                safe.x + inset,
-                detail_top + 178,
-                detail_width,
-                32,
-                Color::Accent.resolve(),
-                Font::Medium24,
-            )
-        };
-        let detail_message = unsafe {
-            lv::label(
-                detail,
-                b"\0",
-                safe.x + inset,
-                detail_top + 214,
-                detail_width,
-                34,
-                Color::SecondaryText.resolve(),
-                Font::Small24,
-            )
-        };
-        if [
-            detail_brand,
-            detail_account,
-            detail_code,
-            detail_remaining,
-            detail_message,
-        ]
-        .iter()
-        .any(|object| object.is_null())
-        {
+        lv::style(detail, lv::BG_OPA, 0);
+        let bounds = viewport.bounds();
+        let ring_x = bounds.center_x() - DETAIL_RING_SIZE / 2;
+        let center_y = bounds.center_y();
+        let ring_y = center_y - DETAIL_RING_SIZE / 2;
+        let track = unsafe { lv::image(detail, assets::TIMER_DETAIL_TRACK, ring_x, ring_y) };
+        if track.is_null() {
             return None;
         }
+        lv::style(track, lv::OPA, 160);
+        let ring = unsafe { Ring::detail(detail, ring_x, ring_y) }?;
+        let text_width = safe.w.min(254);
+        let text_x = bounds.center_x() - text_width / 2;
+        let label = |offset, height, color: Color, font, size| {
+            row_label(
+                detail,
+                Rect::new(text_x, center_y + offset, text_width, height),
+                "",
+                color.resolve(),
+                font,
+                size,
+                2,
+            )
+        };
         Some((
             detail,
             DetailLabels {
-                brand: detail_brand,
-                account: detail_account,
-                code: detail_code,
-                remaining: detail_remaining,
-                message: detail_message,
+                brand: label(-89, 35, Color::Accent, Font::Medium24, 26)?,
+                account: label(-51, 32, Color::SecondaryText, Font::Small24, 22)?,
+                code: label(-19, 52, Color::PrimaryText, Font::Demibold32, 42)?,
+                message: label(42, 32, Color::SecondaryText, Font::Small24, 22)?,
             },
+            ring,
         ))
     }
 
@@ -387,6 +340,7 @@ impl Screen {
             false,
             Some((assets::ICON_X, actions.on_cancel_delete)),
         )?;
+        lv::style(delete_overlay, lv::BG_OPA, 0);
         let confirm_title = unsafe {
             lv::label(
                 delete_overlay,
@@ -505,11 +459,11 @@ impl Screen {
             return;
         };
         let second = unix_ms.map(|millis| millis / 1_000);
-        if let Some(now) = second.filter(|_| second != self.detail_second) {
-            paint_code(entry, now, self.detail_code, self.detail_remaining);
-        } else if second.is_none() {
-            set_label(self.detail_code, NO_CODE);
-            set_label(self.detail_remaining, "等待时间同步");
+        if second != self.detail_second {
+            self.paint_detail(entry, second);
+        }
+        if let Some(ring) = &mut self.detail_ring {
+            ring.set(progress_steps(entry.period, unix_ms));
         }
         self.detail_second = second;
     }
@@ -518,14 +472,34 @@ impl Screen {
         self.view = View::Detail;
         self.detail_index = Some(index);
         self.detail_second = None;
+        self.delete_failed = false;
         let company = brand::lookup(entry.issuer.as_str());
         set_label(self.detail_brand, display_issuer(entry, company.mark));
         set_label(self.detail_account, entry.account.as_str());
-        set_label(self.detail_code, NO_CODE);
-        set_label(self.detail_remaining, "");
-        set_label(self.detail_message, "");
+        self.paint_detail(entry, None);
+        if let Some(ring) = &mut self.detail_ring {
+            ring.set(0);
+        }
         self.show_current_page();
         true
+    }
+
+    fn paint_detail(&self, entry: &Entry, second: Option<u64>) {
+        let code = second.map(|now| entry.code(now));
+        let (value, status) = match code.as_ref() {
+            Some(Ok(code)) => (code.as_str(), ""),
+            Some(Err(_)) => (NO_CODE, "密钥格式错误"),
+            None => (NO_CODE, "等待时间同步"),
+        };
+        set_label(self.detail_code, value);
+        set_label(
+            self.detail_message,
+            if self.delete_failed {
+                "本地删除失败，请重试"
+            } else {
+                status
+            },
+        );
     }
 
     pub fn open_about(&mut self) {
@@ -597,6 +571,7 @@ impl Screen {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn delete_failed(&mut self) {
         self.cancel_delete();
+        self.delete_failed = true;
         set_label(self.detail_message, "本地删除失败，请重试");
     }
 
@@ -612,6 +587,7 @@ impl Screen {
     }
 
     pub fn stop_animations() {
+        dialog::stop();
         header::stop_secondary();
         unsafe { device::anim::stop() };
     }
@@ -621,26 +597,32 @@ impl Screen {
             unsafe {
                 lvx_set_hidden(
                     header,
-                    u32::from(!matches!(self.view, View::List | View::About)),
+                    u32::from(!matches!(
+                        self.view,
+                        View::List | View::Detail | View::About
+                    )),
                 );
                 lvx_set_hidden(glow, u32::from(self.view != View::About));
             }
         }
         let current = match self.view {
-            View::List => self.main,
-            View::Detail if self.delete_open => self.delete_overlay,
-            View::Detail => self.detail,
+            View::List | View::Detail => self.main,
             View::About => self.about,
             View::BuildInfo => self.build_info,
         };
-        for page in [
-            self.main,
-            self.detail,
-            self.delete_overlay,
-            self.about,
-            self.build_info,
-        ] {
+        for page in [self.main, self.about, self.build_info] {
             unsafe { lvx_set_hidden(page, u32::from(page != current)) };
+        }
+        if self.view == View::Detail {
+            unsafe {
+                lvx_set_hidden(self.detail, u32::from(self.delete_open));
+                lvx_set_hidden(self.delete, u32::from(!self.delete_open));
+            }
+            if !dialog::is_active(self.overlay) {
+                dialog::open_fade(self.root, self.overlay);
+            }
+        } else {
+            dialog::hide(self.overlay);
         }
     }
 
@@ -801,52 +783,29 @@ fn mount_page(
 ) -> Option<(Obj, i32)> {
     let surface = mount_surface(root, viewport)?;
     let safe = viewport.content();
+    let redmi = viewport == DisplayProfile::REDMI_WATCH.viewport;
     let options = HeaderOptions {
-        style: if viewport == DisplayProfile::REDMI_WATCH.viewport {
-            HeaderStyle::CenterSimple
-        } else {
-            HeaderStyle::Navigation
-        },
-        on_left: Some(on_back),
+        style: HeaderStyle::CenterSimple,
         ..Default::default()
     };
-    let header = unsafe {
-        if viewport == DisplayProfile::REDMI_WATCH.viewport {
-            HeaderBar::new_for_viewport(surface, viewport, "", None, options)
-        } else if action.is_some() {
-            HeaderBar::new_in(
-                surface,
-                Rect::new(safe.x, safe.y, safe.w - 78, safe.h),
-                title,
-                None,
-                options,
-            )
-        } else {
-            HeaderBar::new_for_viewport(surface, viewport, title, None, options)
-        }
-    }?;
-    if viewport == DisplayProfile::REDMI_WATCH.viewport {
-        let bounds = viewport.bounds();
-        let title_width = safe.w - 148;
-        let title_label = unsafe {
-            lv::label(
-                surface,
-                b"\0",
-                (bounds.w - title_width) / 2,
-                REDMI_TITLE_Y,
-                title_width,
-                32,
-                Color::Accent.resolve(),
-                Font::Medium24,
-            )
-        };
-        if title_label.is_null() {
-            return None;
-        }
-        set_label(title_label, title);
-        lv::style(title_label, TEXT_ALIGN, 2);
-    }
-    if viewport == DisplayProfile::REDMI_WATCH.viewport && capsule_back {
+    let header = unsafe { HeaderBar::new_for_viewport(surface, viewport, "", None, options) }?;
+    let title_y = if redmi { REDMI_TITLE_Y } else { safe.y + 39 };
+    let title_width = if safe.w < 240 {
+        safe.w - 92
+    } else {
+        safe.w - 148
+    };
+    let title_x = viewport.bounds().center_x() - title_width / 2;
+    row_label(
+        surface,
+        Rect::new(title_x, title_y, title_width, 32),
+        title,
+        aeris_ui::theme::accent_text(),
+        Font::Small24,
+        25,
+        2,
+    )?;
+    if capsule_back {
         mount_icon_button(surface, assets::ICON_BACK, safe.x + 6, safe.y + 6, on_back)?;
     }
     if let Some((glyph, callback)) = action {
@@ -881,11 +840,12 @@ fn mount_row(parent: Obj, area: Rect, entry: &Entry) -> Option<(Obj, Obj)> {
 
     let company = brand::lookup(entry.issuer.as_str());
     let issuer = display_issuer(entry, company.mark);
-    let (logo, text_x, title_y, code_y) = if area.h == COMPACT_ROW_HEIGHT {
+    let (logo, title_x, title_y, code_x, code_y) = if area.h == COMPACT_ROW_HEIGHT {
         (
             Rect::new(ROW_INSET, 10, COMPACT_ICON_SIZE, COMPACT_ICON_SIZE),
+            ROW_INSET + COMPACT_ICON_SIZE + 8,
+            14,
             ROW_INSET,
-            49,
             75,
         )
     } else {
@@ -894,12 +854,13 @@ fn mount_row(parent: Obj, area: Rect, entry: &Entry) -> Option<(Obj, Obj)> {
             Rect::new(ROW_INSET, (area.h - LOGO_SIZE) / 2, LOGO_SIZE, LOGO_SIZE),
             ROW_INSET + LOGO_SIZE + 16,
             top + 16,
+            ROW_INSET + LOGO_SIZE + 16,
             top + 48,
         )
     };
     row_label(
         card,
-        Rect::new(text_x, title_y, area.w - text_x - ROW_INSET, 32),
+        Rect::new(title_x, title_y, area.w - title_x - ROW_INSET, 32),
         issuer,
         ROW_TITLE,
         Font::Medium24,
@@ -908,7 +869,7 @@ fn mount_row(parent: Obj, area: Rect, entry: &Entry) -> Option<(Obj, Obj)> {
     )?;
     let code = row_label(
         card,
-        Rect::new(text_x, code_y, area.w - text_x - ROW_CODE_END_INSET, 42),
+        Rect::new(code_x, code_y, area.w - code_x - ROW_CODE_END_INSET, 42),
         NO_CODE,
         ROW_CODE,
         Font::Demibold32,
@@ -976,26 +937,6 @@ fn display_issuer<'a>(entry: &'a Entry, mark: &'a str) -> &'a str {
     }
 }
 
-fn paint_code(entry: &Entry, now: u64, code_label: Obj, countdown_label: Obj) {
-    let period = u64::from(entry.period.max(1));
-    let remaining = period - now % period;
-    if let Ok(code) = entry.code(now) {
-        set_label(code_label, code.as_str());
-    } else {
-        set_label(code_label, "密钥格式错误");
-    }
-    let mut seconds = [0; 20];
-    let text = if remaining >= 60 {
-        "下一码 "
-    } else {
-        "新码 "
-    };
-    let mut cursor = copy_to(&mut seconds, text.as_bytes());
-    cursor += write_decimal(&mut seconds[cursor..], remaining as u32);
-    seconds[cursor] = 0;
-    unsafe { lvx_label_set_text(countdown_label, seconds.as_ptr()) };
-}
-
 fn set_label(label: Obj, value: &str) {
     if label.is_null() {
         return;
@@ -1005,30 +946,4 @@ fn set_label(label: Obj, value: &str) {
     let boundary = value.floor_char_boundary(length);
     bytes[..boundary].copy_from_slice(&value.as_bytes()[..boundary]);
     unsafe { lvx_label_set_text(label, bytes.as_ptr()) };
-}
-
-fn copy_to(output: &mut [u8], input: &[u8]) -> usize {
-    let length = output.len().min(input.len());
-    output[..length].copy_from_slice(&input[..length]);
-    length
-}
-
-fn write_decimal(output: &mut [u8], mut value: u32) -> usize {
-    let mut reversed = [0; 10];
-    let mut length = 0;
-    loop {
-        reversed[length] = b'0' + (value % 10) as u8;
-        length += 1;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    if output.len() < length {
-        return 0;
-    }
-    for index in 0..length {
-        output[index] = reversed[length - index - 1];
-    }
-    length
 }
