@@ -4,8 +4,8 @@
 
 ## 图形规格
 
-- **符号：** 米白色沙漏向左倾斜 16°，表示验证码的有限使用时间，不表示实时剩余秒数。主体是一块纯色剪影，用两处镂空刻出腔体和砂堆；上腔砂面在屏幕上近乎水平。无独立底座、投影或高光。
-- **取色：** 采用 [Dima Braven / itmeo](https://itmeo.com/) 的 WebGradients [021 True Sunset](https://webgradients.com/gradient/021-pink-to-yellow-linear-gradient-css-background-true-sunset) 的两个色标：玫瑰粉 `#FA709A` 与琥珀黄 `#FEE140`。只引用色值；CSS 的径向渐变把黄色集中在右上，左侧以莓红压暗。渐变和半幅格纹仅用于背景，沙漏主体不做明暗变化。
+- **符号：** 米白色沙漏向左倾斜 16°，表示验证码的有限使用时间，不表示实时剩余秒数。两处镂空刻出腔体和砂堆，上腔砂面近乎水平。正面保持纯色；以剪影的透明度生成两层朝右下的阴影，紧贴轮廓的窄影表现厚度，柔和的远影落在圆底和镂空内。
+- **取色：** 采用 [Dima Braven / itmeo](https://itmeo.com/) 的 WebGradients [021 True Sunset](https://webgradients.com/gradient/021-pink-to-yellow-linear-gradient-css-background-true-sunset) 的两个色标：玫瑰粉 `#FA709A` 与琥珀黄 `#FEE140`。只引用色值；CSS 的径向渐变把黄色集中在右上，左侧以莓红压暗。白色细方格只在圆底左下露出一小片，向四周渐隐。
 - **缩小：** 54 和 24 px 使用同一剪影，省去格纹和单颗落砂，保留两腔的空隙。圆外透明，无字体或远程素材依赖。
 
 ## 导出

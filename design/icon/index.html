@@ -27,9 +27,9 @@
     }
     .mark::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none }
     .mark::before {
-      background-image: linear-gradient(90deg,#fff8de45 0 .8%,transparent .8%),linear-gradient(#fff8de45 0 .8%,transparent .8%);
-      background-size: 12.5% 12.5%; background-position: 50% 50%;
-      mask-image: linear-gradient(108deg,#000 0% 18%,#0009 37%,transparent 53%);
+      background-image: linear-gradient(90deg,#ffffff80 0 3%,transparent 3%),linear-gradient(#ffffff80 0 3%,transparent 3%);
+      background-size: 10% 10%;
+      mask-image: radial-gradient(ellipse 27% 24% at 19% 77%,#000 15%,#0009 53%,transparent 100%);
     }
     .mark svg { display: block; position: relative; width: 100%; height: 100% }
     .small::before { display: none }
@@ -40,10 +40,19 @@
 </head>
 <body>
   <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <filter id="form-shadow" x="0" y="0" width="128" height="128" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2.6"/>
+      <feOffset dx="2.3" dy="4.8" result="cast"/>
+      <feFlood flood-color="#732241" flood-opacity=".38"/>
+      <feComposite in2="cast" operator="in" result="soft-shadow"/>
+      <feDropShadow in="SourceGraphic" dx=".85" dy="1.8" stdDeviation=".36" flood-color="#97495a" flood-opacity=".76" result="contact-shadow-and-face"/>
+      <feMerge><feMergeNode in="soft-shadow"/><feMergeNode in="contact-shadow-and-face"/></feMerge>
+    </filter>
     <g id="form" transform="rotate(-16 64 64)" fill="#fff4d7">
       <path fill-rule="evenodd" d="M39 26 H89 Q94 26 94 31 C94 45 83 54 72 62 Q69 64 72 66 C83 74 94 83 94 97 Q94 102 89 102 H39 Q34 102 34 97 C34 83 45 74 56 66 Q59 64 56 62 C45 54 34 45 34 31 Q34 26 39 26Z M42 34 C43 39 45 43 48 46 L77 54 C84 47 87 41 86 34Z M64 69 C52 78 43 86 42 94 H47 L63 84 Q65 83 67 85 L78 94 H86 C85 86 76 77 64 69Z"/>
     </g>
-    <g id="hourglass"><use href="#form"/><circle cx="64.5" cy="74" r="1.55" fill="#fff4d7"/></g>
+    <g id="shaded-form" filter="url(#form-shadow)"><use href="#form"/></g>
+    <g id="hourglass"><use href="#shaded-form"/><circle cx="64.5" cy="74" r="1.55" fill="#fff4d7"/></g>
   </defs></svg>
   <main>
     <header><h1>Band TOTP · 砂时</h1><label><input type="checkbox" checked> 深色衬底</label></header>
@@ -51,13 +60,13 @@
       <div class="mark" role="img" aria-label="玫瑰粉与琥珀金圆底上，米白色沙漏向左倾斜，镂空处露出砂面和砂堆。"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#hourglass"/></svg></div>
       <div class="sizes" aria-label="实际显示尺寸">
         <figure><div class="mark" style="--size:92px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#hourglass"/></svg></div><figcaption>92 px</figcaption></figure>
-        <figure><div class="mark small" style="--size:54px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#form"/></svg></div><figcaption>54 px</figcaption></figure>
-        <figure><div class="mark small" style="--size:24px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#form"/></svg></div><figcaption>24 px</figcaption></figure>
+        <figure><div class="mark small" style="--size:54px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#shaded-form"/></svg></div><figcaption>54 px</figcaption></figure>
+        <figure><div class="mark small" style="--size:24px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#shaded-form"/></svg></div><figcaption>24 px</figcaption></figure>
       </div>
     </div>
     <footer><span>配色参考</span><a href="https://webgradients.com/gradient/021-pink-to-yellow-linear-gradient-css-background-true-sunset">True Sunset · Dima Braven / itmeo ↗</a></footer>
   </main>
   <div id="export" class="output mark"><svg viewBox="0 0 128 128"><use href="#hourglass"/></svg></div>
-  <div id="export-small" class="output mark small"><svg viewBox="0 0 128 128"><use href="#form"/></svg></div>
+  <div id="export-small" class="output mark small"><svg viewBox="0 0 128 128"><use href="#shaded-form"/></svg></div>
 </body>
 </html>
