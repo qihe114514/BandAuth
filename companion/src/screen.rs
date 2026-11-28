@@ -11,6 +11,7 @@ include!(concat!(env!("OUT_DIR"), "/brand_icons.rs"));
 const LINE: &str = "color-mix(in srgb, currentColor 19%, transparent)";
 const SURFACE: &str = "color-mix(in srgb, currentColor 5%, transparent)";
 const SELECTED: &str = "color-mix(in srgb, #30936e 20%, transparent)";
+const SERVICE_ICON_SIZE: u32 = 32;
 
 pub struct View {
     target: Option<Target>,
@@ -264,23 +265,38 @@ fn service_card(view: &View, snapshot: u64, index: usize, issuer: &str) -> Eleme
 
 fn brand_icon(issuer: &str) -> Element {
     let service = brand::lookup(issuer);
-    if let Some(path) = service
+    let logo = service
         .logo_path
         .and_then(|path| std::str::from_utf8(path).ok())
         .and_then(|path| path.strip_suffix(".bin\0"))
-        && let Some(icon) = brand_icon_src(path)
-    {
-        return image(icon, 23);
-    }
-    if service.mark == "2F" {
-        return image(SHIELD, 23);
-    }
+        .and_then(brand_icon_src);
+    let glyph = match logo {
+        Some(icon) => image(icon, SERVICE_ICON_SIZE),
+        None => {
+            let name = if issuer.is_empty() {
+                service.mark
+            } else {
+                issuer
+            };
+            let initial = name
+                .chars()
+                .next()
+                .map_or(name, |letter| &name[..letter.len_utf8()]);
+            text(initial)
+                .prop("size", "4")
+                .prop("weight", "bold")
+                .text_color("#B8B8B8")
+        }
+    };
     Element::new(Kind::Div, None)
-        .width(23)
+        .size(SERVICE_ICON_SIZE + 10)
         .flex()
+        .align_center()
         .justify_center()
         .flex_shrink(0.0)
-        .child(text(service.mark).prop("size", "1").prop("weight", "bold"))
+        .radius(7)
+        .bg("#242424")
+        .child(glyph)
 }
 
 fn import_panel(view: &View) -> Element {
@@ -408,4 +424,3 @@ fn inactive(element: Element, disabled: bool) -> Element {
 }
 
 const CHECK: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m20 6-11 11-5-5'/%3E%3C/svg%3E";
-const SHIELD: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232f9068' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.68-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/%3E%3C/svg%3E";

@@ -36,13 +36,13 @@ fn build_icons() {
         .filter(|path| path.extension().is_some_and(|ext| ext == "bin"))
         .collect::<Vec<_>>();
     files.sort();
-    let mark = icon(&assets.join("bandtotp-mark.bin"), None);
+    let mark = icon(&assets.join("bandtotp-mark.bin"));
     let mut source = format!(
         "const APP_MARK: &str = {mark:?};\nfn brand_icon_src(name: &str) -> Option<&'static str> {{\n    Some(match name {{\n"
     );
     for path in files {
         let name = path.file_stem().unwrap().to_str().unwrap();
-        let data = icon(&path, Some([47, 144, 104]));
+        let data = icon(&path);
         writeln!(source, "        {name:?} => {data:?},").unwrap();
     }
     source.push_str("        _ => return None,\n    })\n}\n");
@@ -53,7 +53,7 @@ fn build_icons() {
     .unwrap();
 }
 
-fn icon(path: &Path, color: Option<[u8; 3]>) -> String {
+fn icon(path: &Path) -> String {
     let bytes = fs::read(path).unwrap();
     let width = u16::from_le_bytes([bytes[4], bytes[5]]);
     let height = u16::from_le_bytes([bytes[6], bytes[7]]);
@@ -66,10 +66,7 @@ fn icon(path: &Path, color: Option<[u8; 3]>) -> String {
         .as_chunks::<4>()
         .0
         .iter()
-        .flat_map(|pixel| {
-            let [red, green, blue] = color.unwrap_or([pixel[2], pixel[1], pixel[0]]);
-            [red, green, blue, pixel[3]]
-        })
+        .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]])
         .collect();
     let mut output = Vec::new();
     let mut encoder = png::Encoder::new(&mut output, u32::from(width), u32::from(height));
