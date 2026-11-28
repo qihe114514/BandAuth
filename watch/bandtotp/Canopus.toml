@@ -2,8 +2,8 @@ schema = 1
 
 [module]
 id = "bandtotp"
-version = "1.0.3"
-version_code = 36
+version = "1.0.5"
+version_code = 39
 kind = "target"
 language = "rust"
 lifecycle = "resident-after-activation"
@@ -18,6 +18,7 @@ include = ["xiaomi-band-10-pro-3.101.043", "xiaomi-band-11-4.100.179"]
 [resources]
 files = [
     "assets/about-glow.bin",
+    "assets/about-scroll-fades.bin",
     "assets/edge-10pro.bin",
     "assets/edge-11.bin",
     "assets/home-footer-fade.bin",

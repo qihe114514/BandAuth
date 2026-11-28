@@ -53,6 +53,10 @@ pub fn start(root: Obj) -> bool {
             include_bytes!("../assets/about-glow.bin"),
         )
         || !register_bitmap(
+            b"about-scroll-fades.bin",
+            include_bytes!("../assets/about-scroll-fades.bin"),
+        )
+        || !register_bitmap(
             &INFO_ICON[..INFO_ICON.len() - 1],
             include_bytes!("../assets/info.bin"),
         )

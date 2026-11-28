@@ -21,6 +21,10 @@ const LARGE_MARK_SIZE: i32 = 92;
 const GLOW_WIDTH: i32 = 128;
 const GLOW_HEIGHT: i32 = 96;
 const TRANSFORM_ROTATION: u32 = 110;
+const BAND_11_HEADER_HEIGHT: i32 = 86;
+const SCROLL_TOP_OVERLAP: i32 = 20;
+const SCROLL_FADE_HEIGHT: i32 = 32;
+const ABOUT_SCROLL_FADES: &[u8] = b"about-scroll-fades.bin\0";
 
 pub(super) fn mount_about(
     root: Obj,
@@ -32,13 +36,20 @@ pub(super) fn mount_about(
     let compact = viewport == DisplayProfile::BAND_11.viewport;
     let credit_height = if compact { 82 } else { ONE_LINE };
     let (content, area, credits_top) = if compact {
-        let scroll = mount_list(surface, area, 0, ROW_GAP as u32);
+        let area = Rect::new(
+            area.x,
+            area.y - SCROLL_TOP_OVERLAP,
+            area.w,
+            area.h + SCROLL_TOP_OVERLAP + ROW_GAP,
+        );
+        let scroll = mount_list(surface, area, SCROLL_TOP_OVERLAP, SCROLL_FADE_HEIGHT as u32);
         if scroll.is_null() {
             return None;
         }
         unsafe { super::lvx_object_move_to_index(scroll, 0) };
         let local = Rect::new(0, 0, area.w, area.h);
         let identity_bottom = mount_centered_identity(scroll, local)?;
+        mount_scroll_fades(surface, area)?;
         (scroll, local, identity_bottom + ROW_GAP)
     } else {
         mount_identity(surface, area)?;
@@ -79,6 +90,24 @@ pub(super) fn mount_about(
     mount_glow(surface, viewport, 0)?;
     let scroll = if compact { content } else { NULL };
     (!button.is_null()).then_some((surface, scroll))
+}
+
+fn mount_scroll_fades(parent: Obj, area: Rect) -> Option<()> {
+    for (y, atlas_y) in [
+        (area.y, 0),
+        (area.bottom() - SCROLL_FADE_HEIGHT, SCROLL_FADE_HEIGHT),
+    ] {
+        let fade = unsafe { font::clip(parent, area.w, SCROLL_FADE_HEIGHT, 0) }?;
+        unsafe { super::lvx_object_align(fade, 1, area.x, y) };
+        let image = unsafe { lv::image(fade, ABOUT_SCROLL_FADES, 0, -atlas_y) };
+        if image.is_null() {
+            return None;
+        }
+        unsafe {
+            lvx_object_clear_flag(image, lv::CLICKABLE | lv::SCROLLABLE);
+        }
+    }
+    Some(())
 }
 
 fn mount_identity(parent: Obj, area: Rect) -> Option<()> {
@@ -142,7 +171,7 @@ fn mount_about_header(parent: Obj, viewport: Viewport, on_back: Callback) -> Opt
     let time = page::clock_bytes();
     let band11 = viewport == DisplayProfile::BAND_11.viewport;
     let height = if band11 {
-        86
+        BAND_11_HEADER_HEIGHT
     } else {
         super::REDMI_HEADER_HEIGHT
     };
