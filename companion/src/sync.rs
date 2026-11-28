@@ -7,10 +7,18 @@ const MAX_ATTEMPTS: u8 = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Step {
+    List(u8),
     Ready,
     Entry(u8),
     Commit,
-    Clock,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Operation {
+    Read,
+    Append(u8),
+    Delete(u32),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -28,16 +36,25 @@ pub enum Next {
 
 enum Phase {
     Ready,
-    Sending { early_ack: Option<u8> },
+    Sending { early_ack: Option<Reply> },
     Waiting { timer_id: u64, send_failed: bool },
     Finishing,
+}
+
+enum Reply {
+    Status(u8),
+    Count { count: u8, snapshot: u64 },
+    Issuer(String),
 }
 
 pub struct Pending {
     pub addr: String,
     pub tx: u32,
+    pub operation: Operation,
+    pub snapshot: u64,
     step: Step,
     count: u8,
+    pub labels: Vec<String>,
     frame: Option<wire::Frame>,
     entries: VecDeque<wire::Frame>,
     phase: Phase,
@@ -45,12 +62,13 @@ pub struct Pending {
 }
 
 impl Pending {
-    pub fn replacement(
+    pub fn append(
         addr: String,
         tx: u32,
+        snapshot: u64,
         entries: &[Entry],
     ) -> Result<Self, bandtotp_core::Error> {
-        if entries.len() > MAX_ENTRIES {
+        if entries.is_empty() || entries.len() > MAX_ENTRIES {
             return Err(bandtotp_core::Error::InvalidFrame);
         }
         let count = entries.len() as u8;
@@ -60,28 +78,73 @@ impl Pending {
             .map(|(index, entry)| wire::put(tx, index as u8, entry))
             .collect::<Result<_, _>>()?;
         Ok(Self {
-            addr,
-            tx,
-            step: Step::Ready,
             count,
-            frame: Some(wire::start(tx, count)),
             entries,
-            phase: Phase::Ready,
-            attempts: 0,
+            ..Self::new(
+                addr,
+                tx,
+                Operation::Append(count),
+                Step::Ready,
+                wire::append(tx, snapshot, count),
+            )
         })
     }
 
-    pub fn clock(addr: String, tx: u32) -> Self {
+    pub fn read(addr: String, tx: u32) -> Self {
+        Self::new(
+            addr,
+            tx,
+            Operation::Read,
+            Step::List(wire::LIST_HEAD),
+            wire::list(tx, wire::LIST_HEAD),
+        )
+    }
+
+    pub fn delete(addr: String, tx: u32, snapshot: u64, mask: u32) -> Self {
+        Self::new(
+            addr,
+            tx,
+            Operation::Delete(mask.count_ones()),
+            Step::Delete,
+            wire::delete(tx, snapshot, mask),
+        )
+    }
+
+    fn new(addr: String, tx: u32, operation: Operation, step: Step, frame: wire::Frame) -> Self {
         Self {
             addr,
             tx,
-            step: Step::Clock,
+            operation,
+            snapshot: 0,
+            step,
             count: 0,
-            frame: None,
+            labels: Vec::new(),
+            frame: Some(frame),
             entries: VecDeque::new(),
             phase: Phase::Ready,
             attempts: 0,
         }
+    }
+
+    #[cfg(test)]
+    fn replacement(addr: String, tx: u32, entries: &[Entry]) -> Result<Self, bandtotp_core::Error> {
+        let count = entries.len() as u8;
+        let entries = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| wire::put(tx, index as u8, entry))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            count,
+            entries,
+            ..Self::new(
+                addr,
+                tx,
+                Operation::Append(count),
+                Step::Ready,
+                wire::start(tx, count),
+            )
+        })
     }
 
     pub fn start_send<E>(
@@ -91,14 +154,10 @@ impl Pending {
         if !matches!(self.phase, Phase::Ready) {
             return Ok(None);
         }
-        if matches!(self.step, Step::Commit | Step::Clock) {
+        if self.step == Step::Commit {
             match now() {
                 Ok(unix_ms) => {
-                    self.frame = Some(if self.step == Step::Commit {
-                        wire::commit(self.tx, unix_ms)
-                    } else {
-                        wire::clock(self.tx, unix_ms)
-                    });
+                    self.frame = Some(wire::commit(self.tx, unix_ms));
                 }
                 Err(error) if self.frame.is_none() => return Err(error),
                 Err(_) => {}
@@ -110,7 +169,7 @@ impl Pending {
     }
 
     pub fn sent(&mut self, send_failed: bool, start_timeout: impl FnOnce() -> u64) -> Next {
-        match self.phase {
+        match std::mem::replace(&mut self.phase, Phase::Finishing) {
             Phase::Sending {
                 early_ack: Some(status),
             } => self.advance(status),
@@ -121,7 +180,10 @@ impl Pending {
                 };
                 Next::Wait
             }
-            _ => Next::Wait,
+            phase => {
+                self.phase = phase;
+                Next::Wait
+            }
         }
     }
 
@@ -129,7 +191,30 @@ impl Pending {
         if self.addr != addr {
             return None;
         }
-        let status = match (&self.step, message) {
+        let reply = match (self.step, message) {
+            (
+                Step::List(wire::LIST_HEAD),
+                wire::Message::ListHead {
+                    tx,
+                    count,
+                    snapshot,
+                },
+            ) if self.tx == tx => Reply::Count { count, snapshot },
+            (
+                Step::List(expected),
+                wire::Message::ListItem {
+                    tx,
+                    index,
+                    issuer,
+                    snapshot,
+                },
+            ) if self.tx == tx && expected == index => {
+                if self.snapshot == snapshot {
+                    Reply::Issuer(issuer.as_str().to_owned())
+                } else {
+                    Reply::Status(bandtotp_core::sync::ACK_STALE)
+                }
+            }
             (
                 Step::Ready,
                 wire::Message::Progress {
@@ -137,23 +222,28 @@ impl Pending {
                     step: wire::READY_STEP,
                     status,
                 },
-            ) if self.tx == tx => status,
+            ) if self.tx == tx => Reply::Status(status),
             (Step::Entry(index), wire::Message::Progress { tx, step, status })
-                if self.tx == tx && *index == step =>
+                if self.tx == tx && index == step =>
             {
-                status
+                Reply::Status(status)
             }
-            (Step::Commit | Step::Clock, wire::Message::Ack { tx, status }) if self.tx == tx => {
-                status
+            (Step::Commit | Step::Delete, wire::Message::Ack { tx, status }) if self.tx == tx => {
+                Reply::Status(status)
+            }
+            (Step::List(_), wire::Message::Ack { tx, status })
+                if self.tx == tx && status != ACK_OK =>
+            {
+                Reply::Status(status)
             }
             _ => return None,
         };
         match &mut self.phase {
             Phase::Sending { early_ack } => {
-                early_ack.get_or_insert(status);
+                early_ack.get_or_insert(reply);
                 None
             }
-            Phase::Waiting { timer_id, .. } => Some((*timer_id, self.advance(status))),
+            Phase::Waiting { timer_id, .. } => Some((*timer_id, self.advance(reply))),
             _ => None,
         }
     }
@@ -180,20 +270,35 @@ impl Pending {
         })
     }
 
-    pub fn step(&self) -> Step {
+    #[cfg(test)]
+    fn step(&self) -> Step {
         self.step
     }
 
     pub fn progress(&self) -> String {
         match self.step {
+            Step::List(wire::LIST_HEAD) => "正在读取手环数据…".to_string(),
+            Step::List(index) => format!("正在读取服务 {}/{}…", index + 1, self.count),
             Step::Ready => "正在等待手环模块就绪…".to_string(),
             Step::Entry(index) => format!("正在传输密钥 {}/{}…", index + 1, self.count),
             Step::Commit => "正在等待手环保存密钥…".to_string(),
-            Step::Clock => "正在等待手环确认校时…".to_string(),
+            Step::Delete => "正在等待手环确认删除…".to_string(),
         }
     }
 
-    fn advance(&mut self, status: u8) -> Next {
+    fn advance(&mut self, reply: Reply) -> Next {
+        let status = match reply {
+            Reply::Count { count, snapshot } => {
+                self.count = count;
+                self.snapshot = snapshot;
+                return self.advance_list();
+            }
+            Reply::Issuer(issuer) => {
+                self.labels.push(issuer);
+                return self.advance_list();
+            }
+            Reply::Status(status) => status,
+        };
         if status != ACK_OK {
             return self.finish(Err(Failure::Device {
                 step: self.step,
@@ -203,7 +308,8 @@ impl Pending {
         let next_index = match self.step {
             Step::Ready => 0,
             Step::Entry(index) => index + 1,
-            Step::Commit | Step::Clock => return self.finish(Ok(())),
+            Step::Commit | Step::Delete => return self.finish(Ok(())),
+            Step::List(_) => unreachable!(),
         };
         self.frame = self.entries.pop_front();
         self.step = if self.frame.is_some() {
@@ -211,6 +317,18 @@ impl Pending {
         } else {
             Step::Commit
         };
+        self.attempts = 0;
+        self.phase = Phase::Ready;
+        Next::Send
+    }
+
+    fn advance_list(&mut self) -> Next {
+        let index = self.labels.len() as u8;
+        if index == self.count {
+            return self.finish(Ok(()));
+        }
+        self.step = Step::List(index);
+        self.frame = Some(wire::list(self.tx, index));
         self.attempts = 0;
         self.phase = Phase::Ready;
         Next::Send
@@ -301,12 +419,10 @@ mod tests {
 
     #[test]
     fn lost_entry_and_commit_replies_retry_without_duplicate_write() {
-        let entry = crate::formats::import(
-            crate::formats::Format::OtpauthUri,
+        let entry = crate::formats::auto_import(
             b"otpauth://totp/Test:alice?secret=JBSWY3DPEHPK3PXP&issuer=Test",
         )
         .unwrap()
-        .entries
         .remove(0);
         let mut pending =
             Pending::replacement("band".to_string(), 7, std::slice::from_ref(&entry)).unwrap();
@@ -358,26 +474,70 @@ mod tests {
         assert_eq!(receiver.unix_ms(8_002), Some(NOW + 4_000));
     }
 
+    fn transfer(
+        pending: &mut Pending,
+        receiver: &mut SyncReceiver,
+        monotonic: &mut u64,
+        mut persist: impl FnMut(&Vault) -> bool,
+    ) -> Result<(), Failure> {
+        loop {
+            *monotonic += 1;
+            let frame = pending.start_send(clock_time).unwrap().unwrap();
+            let response = receiver.receive(&frame, *monotonic, &mut persist).unwrap();
+            assert_eq!(pending.acknowledge("band", reply(response)), None);
+            match pending.sent(false, || panic!("unexpected timer")) {
+                Next::Send => {}
+                Next::Finish(result) => return result,
+                Next::Wait => panic!("the response must be handled"),
+            }
+        }
+    }
+
     #[test]
-    fn clock_retry_uses_fresh_time_if_the_first_request_never_reached_the_band() {
-        let mut pending = Pending::clock("band".to_string(), 7);
+    fn read_append_read_and_batch_delete_against_the_band_receiver() {
+        let encoded = data_encoding::BASE32_NOPAD.encode(b"fixture entry seed");
+        let text = format!(
+            "otpauth://totp/Before%3Ademo?secret={encoded}\notpauth://totp/Two%3Ademo?secret={encoded}\notpauth://totp/Three%3Ademo?secret={encoded}"
+        );
+        let entries = crate::formats::auto_import(text.as_bytes()).unwrap();
         let mut receiver = SyncReceiver::new();
+        assert!(receiver.load(|vault| vault.push(entries[0].clone()).is_ok()));
+        let mut now = 0;
+
+        let mut first = Pending::read("band".to_owned(), 90);
         assert_eq!(
-            pending.start_send(clock_time),
-            Ok(Some(wire::clock(7, NOW)))
+            transfer(&mut first, &mut receiver, &mut now, no_write),
+            Ok(())
         );
-        assert_eq!(pending.sent(true, || 1), Next::Wait);
-        assert_eq!(pending.timed_out(1), Some(Next::Send));
-        let retry = pending
-            .start_send(|| Ok::<_, ()>(NOW + 5_000))
-            .unwrap()
-            .unwrap();
-        let ack = receiver.receive(&retry, 5_000, no_write).unwrap();
-        assert_eq!(pending.sent(false, || 2), Next::Wait);
+        assert_eq!(first.labels, ["Before"]);
+
+        let mut append =
+            Pending::append("band".to_owned(), 91, first.snapshot, &entries[1..]).unwrap();
         assert_eq!(
-            pending.acknowledge("band", reply(ack)),
-            Some((2, Next::Finish(Ok(()))))
+            transfer(&mut append, &mut receiver, &mut now, |vault| vault
+                .as_slice()
+                == entries),
+            Ok(())
         );
-        assert_eq!(receiver.unix_ms(5_000), Some(NOW + 5_000));
+        let mut second = Pending::read("band".to_owned(), 92);
+        assert_eq!(
+            transfer(&mut second, &mut receiver, &mut now, no_write),
+            Ok(())
+        );
+        assert_eq!(second.labels, ["Before", "Two", "Three"]);
+
+        let mut delete = Pending::delete("band".to_owned(), 93, second.snapshot, 0b110);
+        assert_eq!(
+            transfer(&mut delete, &mut receiver, &mut now, |vault| vault
+                .as_slice()
+                == &entries[..1]),
+            Ok(())
+        );
+        let mut last = Pending::read("band".to_owned(), 94);
+        assert_eq!(
+            transfer(&mut last, &mut receiver, &mut now, no_write),
+            Ok(())
+        );
+        assert_eq!(last.labels, ["Before"]);
     }
 }

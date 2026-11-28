@@ -691,10 +691,9 @@ mod tests {
                     &[0x19, 0x10, 0, 0, 52, 0, 52, 0, 208, 0, 0, 0]
                 );
                 assert_eq!(bitmap.len(), 12 + 52 * 52 * 4);
-                assert!(bitmap[12..].chunks_exact(4).any(|pixel| pixel[3] == 255));
-                assert!(bitmap[12..]
-                    .chunks_exact(4)
-                    .all(|pixel| pixel[..3] == [255; 3]));
+                let (pixels, _) = bitmap[12..].as_chunks::<4>();
+                assert!(pixels.iter().any(|pixel| pixel[3] == 255));
+                assert!(pixels.iter().all(|pixel| pixel[..3] == [255; 3]));
                 count += 1;
             }
         }

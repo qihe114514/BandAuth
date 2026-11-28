@@ -1,23 +1,21 @@
-//! TOTP import and export for common authenticator formats.
+//! Automatic TOTP import for common authenticator formats.
 
 use std::fmt;
 
 use bandtotp_core::{Algorithm, Entry, MAX_ENTRIES};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use data_encoding::BASE32_NOPAD;
 use keyroost_import::{BulkError, ImportEntry, ImportFile, OtpKind, Unusable};
-use serde_json::json;
 
-const MAX_IMPORT_BYTES: usize = 512 * 1024;
+pub const MAX_IMPORT_BYTES: usize = 512 * 1024;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Format {
-    Auto,
-    OtpauthUri,
-    GoogleMigration,
-    AegisJson,
-    TwoFasJson,
+pub fn auto_import(bytes: &[u8]) -> Result<Vec<Entry>, String> {
+    let imported = import(bytes).map_err(|error| error.to_string())?;
+    if let Some((index, count)) = imported.migration_batch {
+        return Err(format!(
+            "这是 Google Authenticator 导出的第 {} / {count} 批；请使用单批次导出。",
+            index + 1
+        ));
+    }
+    Ok(imported.entries)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -48,78 +46,30 @@ pub struct ImportedEntries {
     pub migration_batch: Option<(u32, u32)>,
 }
 
-pub fn import(format: Format, bytes: &[u8]) -> Result<ImportedEntries, FormatError> {
+fn import(bytes: &[u8]) -> Result<ImportedEntries, FormatError> {
     if bytes.is_empty() || bytes.len() > MAX_IMPORT_BYTES {
         return Err(FormatError("导入文件为空或大于 512 KiB。".to_string()));
     }
 
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    if format == Format::Auto {
-        let Some(text) = std::str::from_utf8(bytes).ok() else {
-            let file =
-                keyroost_import::migration::parse_payload_wide(bytes).map_err(map_bulk_error)?;
-            return convert_import(file);
-        };
-        let text = text.trim_start();
-        if bytes.first() == Some(&0x0a)
-            && !text.starts_with('{')
-            && !text.starts_with("otpauth://")
-            && !text.starts_with("otpauth-migration://")
-        {
-            let file =
-                keyroost_import::migration::parse_payload_wide(bytes).map_err(map_bulk_error)?;
-            return convert_import(file);
-        }
-        let file = keyroost_import::parse_any_wide(text).map_err(map_bulk_error)?;
-        return convert_import(file);
-    }
-
-    let file = match format {
-        Format::GoogleMigration => parse_google_migration(bytes)?,
-        Format::Auto => unreachable!(),
-        Format::OtpauthUri => {
-            let text = utf8_text(bytes)?;
-            keyroost_import::parse_list_wide(text).map_err(map_bulk_error)?
-        }
-        Format::AegisJson => {
-            let text = utf8_text(bytes)?;
-            keyroost_import::aegis::parse_wide(text).map_err(map_bulk_error)?
-        }
-        Format::TwoFasJson => {
-            let text = utf8_text(bytes)?;
-            keyroost_import::twofas::parse_wide(text).map_err(map_bulk_error)?
-        }
+    let try_binary =
+        || keyroost_import::migration::parse_payload_wide(bytes).map_err(map_bulk_error);
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return convert_import(try_binary()?);
     };
+    let text = text.trim_start();
+    let is_uri = text.starts_with("otpauth://") || text.starts_with("otpauth-migration://");
+    if bytes.first() == Some(&0x0a) && !is_uri && !text.starts_with(['{', '#']) {
+        return convert_import(try_binary()?);
+    }
+    let file = if is_uri && text.contains('\\') {
+        let normalized = text.replace('\\', "\n");
+        keyroost_import::parse_list_wide(&normalized)
+    } else {
+        keyroost_import::parse_any_wide(text)
+    }
+    .map_err(map_bulk_error)?;
     convert_import(file)
-}
-
-pub fn export(format: Format, entries: &[Entry]) -> Result<String, FormatError> {
-    validate_entries(entries)?;
-    match format {
-        Format::Auto | Format::OtpauthUri => Ok(entries
-            .iter()
-            .map(export_otpauth)
-            .collect::<Vec<_>>()
-            .join("\n")),
-        Format::GoogleMigration => export_google_migration(entries),
-        Format::AegisJson => export_aegis(entries),
-        Format::TwoFasJson => export_twofas(entries),
-    }
-}
-
-fn utf8_text(bytes: &[u8]) -> Result<&str, FormatError> {
-    std::str::from_utf8(bytes)
-        .map_err(|_| FormatError("导入文件不是有效的 UTF-8 文本。".to_string()))
-}
-
-fn parse_google_migration(bytes: &[u8]) -> Result<ImportFile, FormatError> {
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        let text = text.trim();
-        if text.starts_with("otpauth-migration://") {
-            return keyroost_import::migration::parse_wide(text).map_err(map_bulk_error);
-        }
-    }
-    keyroost_import::migration::parse_payload_wide(bytes).map_err(map_bulk_error)
 }
 
 fn convert_import(file: ImportFile) -> Result<ImportedEntries, FormatError> {
@@ -212,180 +162,165 @@ fn map_bulk_error(error: BulkError) -> FormatError {
     }
 }
 
-fn validate_entries(entries: &[Entry]) -> Result<(), FormatError> {
-    if entries.len() > MAX_ENTRIES {
-        return Err(FormatError::too_many_entries());
-    }
-    for entry in entries {
-        entry
-            .validate()
-            .map_err(|_| FormatError("密钥库包含无效的 TOTP 条目。".to_string()))?;
-        if entry.algorithm == Algorithm::Steam {
-            return Err(FormatError(
-                "Steam 密钥不能导出为标准 authenticator 格式。".to_string(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn export_otpauth(entry: &Entry) -> String {
-    let label = format!("{}:{}", entry.issuer, entry.account);
-    format!(
-        "otpauth://totp/{}?secret={}&issuer={}&algorithm={}&digits={}&period={}",
-        urlencoding::encode(&label),
-        BASE32_NOPAD.encode(&entry.secret),
-        urlencoding::encode(entry.issuer.as_str()),
-        algorithm_name(entry.algorithm),
-        entry.digits,
-        entry.period,
-    )
-}
-
-fn export_google_migration(entries: &[Entry]) -> Result<String, FormatError> {
-    if entries.is_empty() {
-        return Err(FormatError(
-            "Google Authenticator 迁移不支持空密钥库。".to_string(),
-        ));
-    }
-    let mut payload = Vec::new();
-    for entry in entries {
-        if entry.period != 30 {
-            return Err(FormatError(
-                "Google Authenticator 迁移不保存自定义 TOTP 周期，未导出密钥。".to_string(),
-            ));
-        }
-        let mut account = Vec::new();
-        proto_bytes(&mut account, 1, entry.secret.as_slice());
-        let name = format!("{}:{}", entry.issuer, entry.account);
-        proto_bytes(&mut account, 2, name.as_bytes());
-        proto_bytes(&mut account, 3, entry.issuer.as_bytes());
-        proto_varint(&mut account, 4, algorithm_to_proto(entry.algorithm));
-        proto_varint(&mut account, 5, u64::from(entry.digits == 8) + 1);
-        proto_varint(&mut account, 6, 2);
-        proto_bytes(&mut payload, 1, &account);
-    }
-    proto_varint(&mut payload, 2, 1);
-    proto_varint(&mut payload, 3, 1);
-    proto_varint(&mut payload, 4, 0);
-    proto_varint(&mut payload, 5, 1);
-    Ok(format!(
-        "otpauth-migration://offline?data={}",
-        STANDARD.encode(payload)
-    ))
-}
-
-fn export_aegis(entries: &[Entry]) -> Result<String, FormatError> {
-    let values = entries
-        .iter()
-        .map(|entry| {
-            json!({
-                "type": "totp",
-                "name": entry.account.as_str(),
-                "issuer": entry.issuer.as_str(),
-                "info": {
-                    "secret": BASE32_NOPAD.encode(&entry.secret),
-                    "algo": algorithm_name(entry.algorithm),
-                    "digits": entry.digits,
-                    "period": entry.period
-                }
-            })
-        })
-        .collect::<Vec<_>>();
-    serde_json::to_string_pretty(&json!({
-        "version": 1,
-        "header": {"slots": null},
-        "db": {"version": 1, "entries": values}
-    }))
-    .map_err(|_| FormatError::invalid())
-}
-
-fn export_twofas(entries: &[Entry]) -> Result<String, FormatError> {
-    let services = entries
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            let name = if entry.issuer.is_empty() {
-                entry.account.as_str()
-            } else {
-                entry.issuer.as_str()
-            };
-            json!({
-                "name": name,
-                "secret": BASE32_NOPAD.encode(&entry.secret),
-                "updatedAt": 0,
-                "serviceTypeID": null,
-                "otp": {
-                    "link": null,
-                    "label": null,
-                    "account": entry.account.as_str(),
-                    "issuer": entry.issuer.as_str(),
-                    "digits": entry.digits,
-                    "period": entry.period,
-                    "algorithm": algorithm_name(entry.algorithm),
-                    "counter": null,
-                    "tokenType": "TOTP",
-                    "source": null
-                },
-                "icon": null,
-                "badge": null,
-                "order": {"position": index},
-                "groupId": null
-            })
-        })
-        .collect::<Vec<_>>();
-    serde_json::to_string_pretty(&json!({
-        "schemaVersion": 4,
-        "appVersionCode": 1,
-        "appVersionName": "BandTOTP",
-        "services": services
-    }))
-    .map_err(|_| FormatError::invalid())
-}
-
-fn algorithm_name(algorithm: Algorithm) -> &'static str {
-    match algorithm {
-        Algorithm::Sha1 => "SHA1",
-        Algorithm::Sha256 => "SHA256",
-        Algorithm::Sha512 => "SHA512",
-        Algorithm::Steam => "STEAM",
-    }
-}
-
-fn algorithm_to_proto(algorithm: Algorithm) -> u64 {
-    match algorithm {
-        Algorithm::Sha1 => 1,
-        Algorithm::Sha256 => 2,
-        Algorithm::Sha512 => 3,
-        Algorithm::Steam => 1,
-    }
-}
-
-fn proto_varint(output: &mut Vec<u8>, field: u32, value: u64) {
-    write_varint(output, u64::from(field) << 3);
-    write_varint(output, value);
-}
-
-fn proto_bytes(output: &mut Vec<u8>, field: u32, bytes: &[u8]) {
-    write_varint(output, (u64::from(field) << 3) | 2);
-    write_varint(output, bytes.len() as u64);
-    output.extend_from_slice(bytes);
-}
-
-fn write_varint(output: &mut Vec<u8>, mut value: u64) {
-    while value >= 0x80 {
-        output.push((value as u8) | 0x80);
-        value >>= 7;
-    }
-    output.push(value as u8);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use bandtotp_core::Vault;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use data_encoding::BASE32_NOPAD;
     use heapless::{String as HeapString, Vec as HeapVec};
-    use serde_json::Value;
+    use serde_json::{Value, json};
+
+    fn export_otpauth(entry: &Entry) -> String {
+        let label = format!("{}:{}", entry.issuer, entry.account);
+        format!(
+            "otpauth://totp/{}?secret={}&issuer={}&algorithm={}&digits={}&period={}",
+            urlencoding::encode(&label),
+            BASE32_NOPAD.encode(&entry.secret),
+            urlencoding::encode(entry.issuer.as_str()),
+            algorithm_name(entry.algorithm),
+            entry.digits,
+            entry.period,
+        )
+    }
+
+    fn export_google_migration(entries: &[Entry]) -> Result<String, FormatError> {
+        if entries.is_empty() {
+            return Err(FormatError(
+                "Google Authenticator 迁移不支持空密钥库。".to_string(),
+            ));
+        }
+        let mut payload = Vec::new();
+        for entry in entries {
+            if entry.period != 30 {
+                return Err(FormatError(
+                    "Google Authenticator 迁移不保存自定义 TOTP 周期，未导出密钥。".to_string(),
+                ));
+            }
+            let mut account = Vec::new();
+            proto_bytes(&mut account, 1, entry.secret.as_slice());
+            let name = format!("{}:{}", entry.issuer, entry.account);
+            proto_bytes(&mut account, 2, name.as_bytes());
+            proto_bytes(&mut account, 3, entry.issuer.as_bytes());
+            proto_varint(&mut account, 4, algorithm_to_proto(entry.algorithm));
+            proto_varint(&mut account, 5, u64::from(entry.digits == 8) + 1);
+            proto_varint(&mut account, 6, 2);
+            proto_bytes(&mut payload, 1, &account);
+        }
+        proto_varint(&mut payload, 2, 1);
+        proto_varint(&mut payload, 3, 1);
+        proto_varint(&mut payload, 4, 0);
+        proto_varint(&mut payload, 5, 1);
+        Ok(format!(
+            "otpauth-migration://offline?data={}",
+            STANDARD.encode(payload)
+        ))
+    }
+
+    fn export_aegis(entries: &[Entry]) -> Result<String, FormatError> {
+        let values = entries
+            .iter()
+            .map(|entry| {
+                json!({
+                    "type": "totp",
+                    "name": entry.account.as_str(),
+                    "issuer": entry.issuer.as_str(),
+                    "info": {
+                        "secret": BASE32_NOPAD.encode(&entry.secret),
+                        "algo": algorithm_name(entry.algorithm),
+                        "digits": entry.digits,
+                        "period": entry.period
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::to_string_pretty(&json!({
+            "version": 1,
+            "header": {"slots": null},
+            "db": {"version": 1, "entries": values}
+        }))
+        .map_err(|_| FormatError::invalid())
+    }
+
+    fn export_twofas(entries: &[Entry]) -> Result<String, FormatError> {
+        let services = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let name = if entry.issuer.is_empty() {
+                    entry.account.as_str()
+                } else {
+                    entry.issuer.as_str()
+                };
+                json!({
+                    "name": name,
+                    "secret": BASE32_NOPAD.encode(&entry.secret),
+                    "updatedAt": 0,
+                    "serviceTypeID": null,
+                    "otp": {
+                        "link": null,
+                        "label": null,
+                        "account": entry.account.as_str(),
+                        "issuer": entry.issuer.as_str(),
+                        "digits": entry.digits,
+                        "period": entry.period,
+                        "algorithm": algorithm_name(entry.algorithm),
+                        "counter": null,
+                        "tokenType": "TOTP",
+                        "source": null
+                    },
+                    "icon": null,
+                    "badge": null,
+                    "order": {"position": index},
+                    "groupId": null
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::to_string_pretty(&json!({
+            "schemaVersion": 4,
+            "appVersionCode": 1,
+            "appVersionName": "BandTOTP",
+            "services": services
+        }))
+        .map_err(|_| FormatError::invalid())
+    }
+
+    fn algorithm_name(algorithm: Algorithm) -> &'static str {
+        match algorithm {
+            Algorithm::Sha1 => "SHA1",
+            Algorithm::Sha256 => "SHA256",
+            Algorithm::Sha512 => "SHA512",
+            Algorithm::Steam => "STEAM",
+        }
+    }
+
+    fn algorithm_to_proto(algorithm: Algorithm) -> u64 {
+        match algorithm {
+            Algorithm::Sha1 => 1,
+            Algorithm::Sha256 => 2,
+            Algorithm::Sha512 => 3,
+            Algorithm::Steam => 1,
+        }
+    }
+
+    fn proto_varint(output: &mut Vec<u8>, field: u32, value: u64) {
+        write_varint(output, u64::from(field) << 3);
+        write_varint(output, value);
+    }
+
+    fn proto_bytes(output: &mut Vec<u8>, field: u32, bytes: &[u8]) {
+        write_varint(output, (u64::from(field) << 3) | 2);
+        write_varint(output, bytes.len() as u64);
+        output.extend_from_slice(bytes);
+    }
+
+    fn write_varint(output: &mut Vec<u8>, mut value: u64) {
+        while value >= 0x80 {
+            output.push((value as u8) | 0x80);
+            value >>= 7;
+        }
+        output.push(value as u8);
+    }
 
     fn sample() -> Entry {
         Entry {
@@ -404,27 +339,15 @@ mod tests {
         file.entries.into_iter().next().unwrap()
     }
 
-    fn assert_round_trip(format: Format, source: &Entry) {
-        let mut vault = Vault::new();
-        vault.push(source.clone()).unwrap();
-        let exported = export(format, &vault).unwrap();
-        assert_eq!(
-            one_entry_import(import(format, exported.as_bytes()).unwrap()),
-            *source
-        );
-    }
-
     #[test]
     fn common_formats_round_trip_and_aegis_is_nested() {
         let source = sample();
-        for format in [
-            Format::Auto,
-            Format::OtpauthUri,
-            Format::GoogleMigration,
-            Format::AegisJson,
-            Format::TwoFasJson,
+        for data in [
+            export_otpauth(&source),
+            export_aegis(std::slice::from_ref(&source)).unwrap(),
+            export_twofas(std::slice::from_ref(&source)).unwrap(),
         ] {
-            assert_round_trip(format, &source);
+            assert_eq!(one_entry_import(import(data.as_bytes()).unwrap()), source);
         }
 
         let aegis = export_aegis(&[source]).unwrap();
@@ -437,28 +360,19 @@ mod tests {
     fn detects_google_migration_uri_and_binary_payloads() {
         let mut vault = Vault::new();
         vault.push(sample()).unwrap();
-        let uri = export(Format::GoogleMigration, &vault).unwrap();
-        let file = import(Format::Auto, uri.as_bytes()).unwrap();
+        let uri = export_google_migration(&vault).unwrap();
+        let file = import(uri.as_bytes()).unwrap();
         assert_eq!(file.entries.as_slice(), vault.as_slice());
 
         let padded_uri = format!("\n{uri}");
-        let file = import(Format::Auto, padded_uri.as_bytes()).unwrap();
+        let file = import(padded_uri.as_bytes()).unwrap();
         assert_eq!(file.entries.as_slice(), vault.as_slice());
 
         let encoded = uri.split_once("data=").unwrap().1;
         let payload = STANDARD.decode(encoded).unwrap();
         assert!(std::str::from_utf8(&payload).is_ok());
-        let file = import(Format::Auto, &payload).unwrap();
+        let file = import(&payload).unwrap();
         assert_eq!(file.entries.as_slice(), vault.as_slice());
-
-        let file = import(Format::GoogleMigration, &payload).unwrap();
-        assert_eq!(file.entries.as_slice(), vault.as_slice());
-
-        for format in [Format::AegisJson, Format::TwoFasJson] {
-            let exported = export(format, &vault).unwrap();
-            let imported = import(Format::Auto, exported.as_bytes()).unwrap();
-            assert_eq!(imported.entries.as_slice(), vault.as_slice());
-        }
     }
 
     #[test]
@@ -466,22 +380,17 @@ mod tests {
         let sample_seed = BASE32_NOPAD.encode(&sample().secret);
         let hotp = format!("otpauth://hotp/Example:alice?secret={sample_seed}");
         assert!(
-            import(Format::OtpauthUri, hotp.as_bytes())
+            import(hotp.as_bytes())
                 .unwrap_err()
                 .to_string()
                 .contains("HOTP")
         );
 
         let aegis = br#"{"db":"YWJj"}"#;
-        assert!(
-            import(Format::Auto, aegis)
-                .unwrap_err()
-                .to_string()
-                .contains("已加密")
-        );
+        assert!(import(aegis).unwrap_err().to_string().contains("已加密"));
 
         let too_large = vec![b'a'; MAX_IMPORT_BYTES + 1];
-        assert!(import(Format::Auto, &too_large).is_err());
+        assert!(import(&too_large).is_err());
     }
 
     #[test]
@@ -492,7 +401,7 @@ mod tests {
             BASE32_NOPAD.encode(&sample().secret)
         );
         assert!(
-            import(Format::OtpauthUri, long_issuer.as_bytes())
+            import(long_issuer.as_bytes())
                 .unwrap_err()
                 .to_string()
                 .contains("超过 64 字节")
@@ -502,11 +411,34 @@ mod tests {
         custom.period = 60;
         let mut vault = Vault::new();
         vault.push(custom.clone()).unwrap();
-        assert!(export(Format::GoogleMigration, &vault).is_err());
-        let exported = export(Format::TwoFasJson, &vault).unwrap();
+        let exported = export_twofas(&vault).unwrap();
         assert_eq!(
-            one_entry_import(import(Format::TwoFasJson, exported.as_bytes()).unwrap()),
+            one_entry_import(import(exported.as_bytes()).unwrap()),
             custom
         );
+    }
+
+    #[test]
+    fn imports_encoded_labels_with_backslash_and_newline_separators() {
+        let secret = BASE32_NOPAD.encode(b"fixture for import");
+        let text = format!(
+            "otpauth://totp/GitHub%3Ademo?secret={secret}\\\r\n\
+             otpauth://totp/Google%3Ademo%40example.com?secret={secret}\\\
+             otpauth://totp/Steam%3Ademo?secret={secret}\n\
+             otpauth://totp/Binance.com%3Ademo?secret={secret}\\\n\
+             otpauth://totp/%E9%9B%A8%E4%BA%91%3Ademo?secret={secret}\\"
+        );
+        let entries = auto_import(text.as_bytes()).unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.issuer.as_str())
+                .collect::<Vec<_>>(),
+            ["GitHub", "Google", "Steam", "Binance.com", "雨云"]
+        );
+        assert_eq!(entries[1].account, "demo@example.com");
+        assert_eq!(entries[1].algorithm, Algorithm::Sha1);
+        assert_eq!((entries[1].digits, entries[1].period), (6, 30));
+        assert!(auto_import(format!("{text}\notpauth://totp/Broken").as_bytes()).is_err());
     }
 }

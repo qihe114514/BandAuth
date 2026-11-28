@@ -33,6 +33,8 @@ impl fmt::Debug for Frame {
 const MAGIC: &[u8; 3] = b"BT\x01";
 const HEADER: usize = 8;
 pub const READY_STEP: u8 = MAX_ENTRIES as u8;
+pub const LIST_HEAD: u8 = READY_STEP;
+const MAX_STATUS: u8 = 5;
 
 #[derive(Debug, Eq, PartialEq)]
 #[allow(
@@ -40,13 +42,61 @@ pub const READY_STEP: u8 = MAX_ENTRIES as u8;
     reason = "Firmware decodes frames without a heap"
 )]
 pub enum Message {
-    Begin { tx: u32, count: u8 },
-    Put { tx: u32, index: u8, entry: Entry },
-    Commit { tx: u32, unix_ms: u64 },
-    Clock { tx: u32, unix_ms: u64 },
-    Ack { tx: u32, status: u8 },
-    Start { tx: u32, count: u8 },
-    Progress { tx: u32, step: u8, status: u8 },
+    Begin {
+        tx: u32,
+        count: u8,
+    },
+    Put {
+        tx: u32,
+        index: u8,
+        entry: Entry,
+    },
+    Commit {
+        tx: u32,
+        unix_ms: u64,
+    },
+    Clock {
+        tx: u32,
+        unix_ms: u64,
+    },
+    Ack {
+        tx: u32,
+        status: u8,
+    },
+    Start {
+        tx: u32,
+        count: u8,
+    },
+    Progress {
+        tx: u32,
+        step: u8,
+        status: u8,
+    },
+    List {
+        tx: u32,
+        index: u8,
+    },
+    ListHead {
+        tx: u32,
+        count: u8,
+        snapshot: u64,
+    },
+    ListItem {
+        tx: u32,
+        index: u8,
+        snapshot: u64,
+        issuer: String<64>,
+    },
+    Append {
+        tx: u32,
+        snapshot: u64,
+        count: u8,
+    },
+    Delete {
+        tx: u32,
+        snapshot: u64,
+        mask: u32,
+    },
 }
 
 fn frame(kind: u8, tx: u32, body: &[u8]) -> Frame {
@@ -113,6 +163,35 @@ pub fn progress(tx: u32, step: u8, status: u8) -> Frame {
     frame(7, tx, &[step, status])
 }
 
+pub fn list(tx: u32, index: u8) -> Frame {
+    frame(8, tx, &[index])
+}
+
+pub fn list_head(tx: u32, count: u8, snapshot: u64) -> Frame {
+    let mut bytes = frame(9, tx, &[count]);
+    let _ = bytes.0.extend_from_slice(&snapshot.to_le_bytes());
+    bytes
+}
+
+pub fn list_item(tx: u32, index: u8, snapshot: u64, issuer: &String<64>) -> Frame {
+    let mut bytes = frame(10, tx, &[index]);
+    let _ = bytes.0.extend_from_slice(&snapshot.to_le_bytes());
+    let _ = bytes.0.extend_from_slice(issuer.as_bytes());
+    bytes
+}
+
+pub fn append(tx: u32, snapshot: u64, count: u8) -> Frame {
+    let mut bytes = frame(11, tx, &snapshot.to_le_bytes());
+    let _ = bytes.0.push(count);
+    bytes
+}
+
+pub fn delete(tx: u32, snapshot: u64, mask: u32) -> Frame {
+    let mut bytes = frame(12, tx, &snapshot.to_le_bytes());
+    let _ = bytes.0.extend_from_slice(&mask.to_le_bytes());
+    bytes
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
     let invalid = Error::InvalidFrame;
     let (header, body) = bytes.split_at_checked(HEADER).ok_or(invalid)?;
@@ -161,11 +240,46 @@ pub fn decode(bytes: &[u8]) -> Result<Message, Error> {
                 Message::Clock { tx, unix_ms }
             })
         }
-        (5, &[status @ 0..=3]) => Ok(Message::Ack { tx, status }),
+        (5, &[status @ 0..=MAX_STATUS]) => Ok(Message::Ack { tx, status }),
         (6, &[count]) if usize::from(count) <= MAX_ENTRIES => Ok(Message::Start { tx, count }),
-        (7, &[step, status @ 0..=3]) if step <= READY_STEP => {
+        (7, &[step, status @ 0..=MAX_STATUS]) if step <= READY_STEP => {
             Ok(Message::Progress { tx, step, status })
         }
+        (8, &[index]) if index <= LIST_HEAD => Ok(Message::List { tx, index }),
+        (9, [count, snapshot @ ..]) if usize::from(*count) <= MAX_ENTRIES => {
+            Ok(Message::ListHead {
+                tx,
+                count: *count,
+                snapshot: u64::from_le_bytes(snapshot.try_into().map_err(|_| invalid)?),
+            })
+        }
+        (10, [index, rest @ ..]) if usize::from(*index) < MAX_ENTRIES => {
+            let (snapshot, issuer) = rest.split_at_checked(8).ok_or(invalid)?;
+            let issuer = core::str::from_utf8(issuer).map_err(|_| invalid)?;
+            if issuer.chars().any(char::is_control) {
+                return Err(invalid);
+            }
+            Ok(Message::ListItem {
+                tx,
+                index: *index,
+                snapshot: u64::from_le_bytes(snapshot.try_into().map_err(|_| invalid)?),
+                issuer: String::try_from(issuer).map_err(|_| invalid)?,
+            })
+        }
+        (11, [snapshot @ .., count])
+            if snapshot.len() == 8 && (1..=MAX_ENTRIES).contains(&usize::from(*count)) =>
+        {
+            Ok(Message::Append {
+                tx,
+                snapshot: u64::from_le_bytes(snapshot.try_into().map_err(|_| invalid)?),
+                count: *count,
+            })
+        }
+        (12, body) if body.len() == 12 => Ok(Message::Delete {
+            tx,
+            snapshot: u64::from_le_bytes(body[..8].try_into().map_err(|_| invalid)?),
+            mask: u32::from_le_bytes(body[8..].try_into().map_err(|_| invalid)?),
+        }),
         _ => Err(invalid),
     }
 }
@@ -214,7 +328,7 @@ mod tests {
             })
         );
         assert_eq!(decode(&ack(41, 2)), Ok(Message::Ack { tx: 41, status: 2 }));
-        assert!(decode(&ack(41, 4)).is_err());
+        assert!(decode(&ack(41, MAX_STATUS + 1)).is_err());
         let mut malformed = clock(41, 1_700_000_000_000);
         malformed.0.push(0).unwrap();
         assert!(decode(&malformed).is_err());
@@ -232,7 +346,7 @@ mod tests {
             })
         );
         assert!(decode(&progress(41, READY_STEP + 1, 0)).is_err());
-        assert!(decode(&progress(41, 0, 4)).is_err());
+        assert!(decode(&progress(41, 0, MAX_STATUS + 1)).is_err());
     }
 
     #[test]
