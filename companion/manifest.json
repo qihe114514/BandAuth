@@ -1,7 +1,7 @@
 {
   "name": "Band TOTP",
   "icon": "icon.png",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "读取手环的 TOTP 服务，增量导入或批量删除",
   "author": "其核",
   "website": "https://abox.run/docs/canopus-dev",

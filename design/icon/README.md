@@ -1,12 +1,12 @@
-# Band TOTP · 腕码
+# Band TOTP · 砂时
 
 打开本目录的 `index.html` 查看设计母版，可切换深浅衬底，并排比较 92、54、24 px。`previous.svg` 是留档的旧绿色标记，不参与导出。
 
 ## 图形规格
 
-- **符号：** 一枚斜放的腕带。右边保留穿腕的开口，左边的短屏显示三个点，表示「在腕上读码」，不代表验证码长度或实时状态。轮廓直接用矢量路径描述，无字体依赖。
-- **色彩：** 圆底由墨水蓝 `#506BBC` 过渡到 `#29377D`，米白外带与灰蓝内衬分开，屏幕用深靛蓝。圆内图形全部不透明，不用玻璃描边、反光线或投影。
-- **缩小：** 在 128 单位的画布中，小标把屏幕点的半径由 2.7 增至 3.2，中心间距由 8 增至 9，优先保留屏幕和带环的区分。圆外透明。
+- **符号：** 两段折回的玻璃带交叉成沙漏，表示一组验证码的有限使用时间，不表示实时剩余秒数。前带是浅色玻璃，后带用烟玫瑰色；交叉处有短投影，下腔留一小堆砂。
+- **取色：** 采用 [Dima Braven / itmeo](https://itmeo.com/) 的 WebGradients [021 True Sunset](https://webgradients.com/gradient/021-pink-to-yellow-linear-gradient-css-background-true-sunset) 的两个色标：玫瑰粉 `#FA709A` 与琥珀黄 `#FEE140`。只引用色值；圆盘混色、暗部、沙漏路径与玻璃材质均单独绘制。CSS 的径向渐变把黄光集中在右上，左侧以莓红压暗。格纹只在左半盘出现，靠近中央时渐隐。
+- **缩小：** 54 和 24 px 使用独立的简化版，去掉格纹、外缘反光与两颗悬空砂粒。保留交叠、负形和砂堆；圆外透明，无字体或远程素材依赖。
 
 ## 导出
 
@@ -15,7 +15,7 @@
 | 文件（仓库根目录起） | 用途 |
 | --- | --- |
 | `companion/icon.png` | 256 × 256，透明 RGBA，供 AstroBox 插件清单使用 |
-| `watch/bandtotp/assets/bandtotp-mark-large.bin` | 92 × 92，标准腕带，用于大号关于页 |
-| `watch/bandtotp/assets/bandtotp-mark.bin` | 54 × 54，放大码点并拉开点距；插件标题栏也由此生成标图并显示为 24 px |
+| `watch/bandtotp/assets/bandtotp-mark-large.bin` | 92 × 92，标准沙漏，用于大号关于页 |
+| `watch/bandtotp/assets/bandtotp-mark.bin` | 54 × 54，简化沙漏；插件标题栏也由此生成标图并显示为 24 px |
 
 手环文件沿用项目的 LVGL ARGB8888 格式（12 字节头、像素字节顺序 BGRA、非预乘 alpha）。只导出图标，不把展示页衬底打进手环。

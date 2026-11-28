@@ -3,57 +3,85 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Band TOTP 腕码</title>
+  <title>Band TOTP 砂时</title>
   <style>
     * { box-sizing: border-box }
-    body { margin: 0; background: #f5f5f2; color: #202326; font: 16px/1.5 system-ui,"PingFang SC",sans-serif }
-    main { width: min(100%, 800px); margin: auto; padding: 24px 18px }
-    header, .sizes { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap }
-    h1 { margin: 0; font-size: 24px } label { cursor: pointer } input { accent-color: #354999 }
-    .board { margin: 16px 0; background: #ededeb; color: #2b2d30; padding: 28px 14px; display: grid; justify-items: center; gap: 28px }
-    main:has(input:checked) .board { background: #0b0b0c; color: #f2f2ed }
-    .mark { --size: 220px; display: block; flex: none; width: var(--size); height: var(--size); border-radius: 50%; overflow: hidden; background: linear-gradient(145deg,#506bbc 0%,#354b9b 54%,#29377d 100%) }
-    .mark svg { display: block; width: 100%; height: 100% }
-    .code { fill: #f7f1de }
-    .sizes { align-items: end; justify-content: center; gap: 24px }
-    figure { display: grid; justify-items: center; gap: 8px; margin: 0 } figcaption { font-size: 13px; font-variant-numeric: tabular-nums }
-    p { max-width: 44em; margin: 8px 0 }
-    .output { display: none }
-    .defs { display: block; position: absolute; width: 0; height: 0; overflow: hidden }
-    body:has(.output:target) { background: transparent } body:has(.output:target) main { display: none }
+    body { margin: 0; background: #f7f6f4; color: #262424; font: 16px/1.5 system-ui,"PingFang SC",sans-serif }
+    main { max-width: 720px; margin: auto; padding: 32px 20px }
+    header, footer, .sizes { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px }
+    h1 { margin: 0; font-size: 22px; font-weight: 650 } label { cursor: pointer; font-size: 14px } input { accent-color: #a33356 }
+    .board { margin: 16px 0; padding: 36px 12px 22px; display: grid; justify-items: center; gap: 36px; background: #ecebe8; color: #393637 }
+    main:has(input:checked) .board { background: #201e21; color: #eee9ed }
+    .sizes { align-items: end; justify-content: center; gap: 26px } figure { margin: 0; display: grid; justify-items: center; gap: 8px }
+    figcaption, footer { font-size: 12px; font-variant-numeric: tabular-nums } footer a { color: inherit }
+    .defs { position: absolute; display: block; width: 0; height: 0; overflow: hidden }
+    .mark {
+      --size: 248px; --rose: #fa709a; --amber: #fee140;
+      width: var(--size); height: var(--size); flex: none; position: relative; overflow: hidden; isolation: isolate; border-radius: 50%;
+      background:
+        radial-gradient(ellipse 82% 47% at 27% 0%, #ffeed4a6, transparent 82%),
+        radial-gradient(ellipse 61% 53% at 89% 18%, var(--amber), transparent 95%),
+        radial-gradient(ellipse 87% 43% at 34% 102%, #ffb44a 0%, #ff894b77 43%, transparent 87%),
+        radial-gradient(ellipse 85% 58% at 0% 60%, #a12e63 0%, #b7335466 54%, transparent 85%),
+        linear-gradient(143deg,var(--rose) 11%, #f27972 42%, #df5b49 70%, #963a54);
+    }
+    .mark::before, .mark::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none }
+    .mark::before {
+      background-image: linear-gradient(90deg,#fff8de45 0 .8%,transparent .8%),linear-gradient(#fff8de45 0 .8%,transparent .8%);
+      background-size: 12.5% 12.5%; background-position: 50% 50%;
+      mask-image: linear-gradient(108deg,#000 0% 18%,#0009 37%,transparent 53%);
+    }
+    .mark::after {
+      box-shadow: inset 0 calc(var(--size)*.005) calc(var(--size)*.007) #fffae2e0,
+                  inset 0 calc(var(--size)*-.014) calc(var(--size)*.018) #81254161,
+                  inset calc(var(--size)*-.015) 0 calc(var(--size)*.036) #ffc77d75;
+      background: radial-gradient(ellipse 74% 63% at 46% 30%,transparent 96.5%,#fff1b124 98%,transparent 100%);
+    }
+    .mark svg { display: block; position: relative; width: 100%; height: 100% }
+    .small::before, .small::after { display: none }
+    .output { display: none } body:has(.output:target) { background: transparent } body:has(.output:target) main { display: none }
     .output:target { --size: 768px; display: block }
-    @media (max-width: 450px) { main { padding: 16px 12px } h1 { font-size: 21px } .board { padding: 20px 8px } .board > .mark { --size: 172px } .sizes { gap: 18px } }
+    @media (max-width: 440px) { main { padding: 18px 12px } .board > .mark { --size: 192px } }
   </style>
 </head>
 <body>
-  <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
-    <linearGradient id="strap" x1=".2" y1="0" x2=".6" y2="1"><stop stop-color="#f7f2df"/><stop offset=".54" stop-color="#e6e5d8"/><stop offset="1" stop-color="#b8c3d5"/></linearGradient>
-    <linearGradient id="lining" x1=".4" y1=".05" x2=".65" y2="1"><stop stop-color="#586aa3"/><stop offset=".48" stop-color="#798cba"/><stop offset="1" stop-color="#cbd6de"/></linearGradient>
-    <linearGradient id="display" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#26355a"/><stop offset="1" stop-color="#131f3c"/></linearGradient>
-    <path id="band-outline" fill-rule="evenodd" d="M74 21C91 21 102 38 102 64C102 89 91 106 74 106L52 103C35 100 27 85 27 60C27 35 37 16 54 17ZM74 28C61 28 52 42 52 64C52 85 61 99 74 99C87 99 96 85 96 64C96 42 87 28 74 28Z"/>
-    <g id="band-case">
-      <path fill="url(#lining)" d="M74 25C90 25 99 41 99 64C99 86 89 102 74 102C66 102 58 97 54 91C65 95 76 91 82 79C89 64 88 46 82 36C78 29 73 27 66 28Z"/>
-      <use href="#band-outline" fill="url(#strap)"/>
-      <path fill="#dedfd5" fill-rule="evenodd" d="M74 21C91 21 102 38 102 64C102 89 91 106 74 106C57 106 46 89 46 64C46 38 57 21 74 21ZM74 28C61 28 52 42 52 64C52 85 61 99 74 99C87 99 96 85 96 64C96 42 87 28 74 28Z"/>
-      <path fill="#627298" d="M40 34C41 29 47 26 52 27L64 29C71 30 74 35 72 43L62 81C60 88 56 91 50 90L38 88C32 87 29 82 30 76Z"/>
-      <path fill="url(#display)" d="M38 33C39.5 28 44 25.5 50 26.5L62 28.5C68 29.5 71 34 69.5 41L59 79C57.5 85 53.5 88 48 87L36 85C30 84 27.5 80 29 73Z"/>
+  <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <path id="far" d="M41 31 C40 40 44 45 52 52 L78 75 C86 82 90 88 87 94 Q86 97 81 97 H45 Q41 97 40 94"/>
+    <path id="near" d="M41 95 C39 88 43 82 51 75 L78 51 C85 45 89 38 87 33 Q86 30 81 30 H42 Q40 30 40 32"/>
+    <linearGradient id="smoke" gradientUnits="userSpaceOnUse" x1="47" y1="35" x2="73" y2="100">
+      <stop stop-color="#f7ac8c"/><stop offset=".34" stop-color="#a34a58"/><stop offset=".52" stop-color="#702747"/><stop offset=".72" stop-color="#b95855"/><stop offset=".89" stop-color="#e58e70"/><stop offset="1" stop-color="#ffcfa0"/>
+    </linearGradient>
+    <linearGradient id="opal" gradientUnits="userSpaceOnUse" x1="47" y1="26" x2="73" y2="102">
+      <stop stop-color="#fffeed"/><stop offset=".19" stop-color="#ffdfaa"/><stop offset=".34" stop-color="#ffbb91"/><stop offset=".49" stop-color="#fff3cc"/><stop offset=".72" stop-color="#ffe4bb"/><stop offset=".9" stop-color="#ffccaa"/><stop offset="1" stop-color="#fff1d4"/>
+    </linearGradient>
+    <filter id="lift" x="-50%" y="-40%" width="210%" height="210%" color-interpolation-filters="sRGB"><feDropShadow dx="0.7" dy="3.4" stdDeviation="2.4" flood-color="#792040" flood-opacity=".47"/></filter>
+    <filter id="contact" x="-45%" y="-30%" width="200%" height="180%" color-interpolation-filters="sRGB"><feDropShadow dx=".4" dy="2" stdDeviation="1.25" flood-color="#59213b" flood-opacity=".59"/></filter>
+    <g id="form" fill="none" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-8 64 64)">
+      <g filter="url(#lift)">
+        <path d="M43 33 H84 Q83 45 65 59 Q46 45 43 33Z M64 69 Q79 80 84 93 H44 Q46 84 64 69Z" fill="#ffe9c3" fill-opacity=".20"/>
+        <path d="M50 91 Q54 89 60 84 Q63 81 67 84 L78 91Z" fill="#ffe6b0"/>
+        <use href="#far" stroke="#a95b60" stroke-width="13"/>
+        <use href="#far" stroke="url(#smoke)" stroke-opacity=".88" stroke-width="12" transform="translate(0 -1)"/>
+        <path d="M45 42 Q47 46 55 53 L80 74 M53 91 H79" stroke="#fff1c5" stroke-opacity=".53" stroke-width=".95"/>
+        <g filter="url(#contact)"><use href="#near" stroke="#cc796a" stroke-width="13.3"/><use href="#near" stroke="url(#opal)" stroke-width="12.4" transform="translate(0 -1)"/></g>
+        <path d="M42 23.6 H77 M86 43 Q84 47 78 52 L52 75 Q46 80 44 84" stroke="#fffbea" stroke-opacity=".92" stroke-width="1.25"/>
+      </g>
     </g>
-    <g id="dots" class="code" transform="matrix(1 .16 -.24 1 42 51)"><circle cx="0" cy="0" r="2.7"/><circle cx="8" cy="0" r="2.7"/><circle cx="16" cy="0" r="2.7"/></g>
-    <g id="wrist" transform="rotate(16 64 64)"><use href="#band-case"/><use href="#dots"/></g>
-    <g id="wrist-small" transform="rotate(16 64 64)"><use href="#band-case"/><g fill="#fff8e7" transform="matrix(1 .16 -.24 1 41 51)"><circle r="3.2"/><circle cx="9" r="3.2"/><circle cx="18" r="3.2"/></g></g>
+    <g id="hourglass"><use href="#form"/><g transform="rotate(-8 64 64)" fill="#ffefc8"><circle cx="63.5" cy="73" r="1.15"/><circle cx="63.5" cy="78" r=".8"/></g></g>
   </defs></svg>
   <main>
-    <header><h1>Band TOTP · 腕码</h1><label><input type="checkbox" checked> 黑色衬底</label></header>
+    <header><h1>Band TOTP · 砂时</h1><label><input type="checkbox" checked> 深色衬底</label></header>
     <div class="board">
-      <div class="mark" role="img" aria-label="墨水蓝圆底上的米白腕带，侧面露出内圈，深蓝屏上有三个码点。"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#wrist"/></svg></div>
+      <div class="mark" role="img" aria-label="玫瑰粉与琥珀金的圆盘上，两段玻璃带交叠成沙漏。"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#hourglass"/></svg></div>
       <div class="sizes" aria-label="实际显示尺寸">
-        <figure><div class="mark" style="--size:92px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#wrist"/></svg></div><figcaption>92 px</figcaption></figure>
-        <figure><div class="mark" style="--size:54px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#wrist-small"/></svg></div><figcaption>54 px</figcaption></figure>
-        <figure><div class="mark" style="--size:24px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#wrist-small"/></svg></div><figcaption>24 px</figcaption></figure>
+        <figure><div class="mark" style="--size:92px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#hourglass"/></svg></div><figcaption>92 px</figcaption></figure>
+        <figure><div class="mark small" style="--size:54px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#form"/></svg></div><figcaption>54 px</figcaption></figure>
+        <figure><div class="mark small" style="--size:24px"><svg viewBox="0 0 128 128" aria-hidden="true"><use href="#form"/></svg></div><figcaption>24 px</figcaption></figure>
       </div>
     </div>
+    <footer><span>配色参考</span><a href="https://webgradients.com/gradient/021-pink-to-yellow-linear-gradient-css-background-true-sunset">True Sunset · Dima Braven / itmeo ↗</a></footer>
   </main>
-  <div id="export" class="output mark"><svg viewBox="0 0 128 128"><use href="#wrist"/></svg></div>
-  <div id="export-small" class="output mark"><svg viewBox="0 0 128 128"><use href="#wrist-small"/></svg></div>
+  <div id="export" class="output mark"><svg viewBox="0 0 128 128"><use href="#hourglass"/></svg></div>
+  <div id="export-small" class="output mark small"><svg viewBox="0 0 128 128"><use href="#form"/></svg></div>
 </body>
 </html>
