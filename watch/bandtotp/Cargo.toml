@@ -1,6 +1,6 @@
 [package]
 name = "bandauth"
-version = "1.0.8"
+version = "1.0.10"
 edition = "2021"
 
 [lib]
@@ -25,6 +25,9 @@ toml = "1"
 canopus-abi = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true }
 canopus-runtime = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true }
 canopus-target-private = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true, default-features = false }
+
+[dev-dependencies]
+canopus-abi = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746" }
 
 [workspace]
 exclude = ["vendor/aeris-ui/crates/aeris-ui", "vendor/aeris-ui/crates/rolling-digits"]

@@ -4,12 +4,12 @@ use bandtotp_core::{
     MAX_UNIX_MS, MIN_UNIX_MS,
 };
 use canopus_abi::{
-    services_has, AppEntryV1, CanopusContext, CanopusTimeObj, ContextV1, ModuleDescriptorV1,
+    AppEntryV1, CanopusContext, CanopusTimeObj, ContextV1, ModuleDescriptorV1, StatusWriterV1,
     ABI_MAJOR, ABI_MINOR, CONNECT_BINARY, CONNECT_DATA_MAX, FLAG_APP_UNREGISTER_REBOOT_REQUIRED,
     FLAG_HAS_NATIVE_APP, FLAG_NATIVE_APP_STANDALONE, FLAG_REGISTERS_LAUNCHER_ENTRY,
-    FLAG_REQUIRES_UI_DISPATCHER, SVC_CONNECT, SVC_FS, SVC_TIME,
+    FLAG_REQUIRES_UI_DISPATCHER, SVC_CONNECT, SVC_FS, SVC_LAUNCHER, SVC_TIME,
 };
-use canopus_runtime::{connect, fs, launcher};
+use canopus_runtime::{connect, fs};
 use canopus_target_private::{activity_finish, firmware_page_descriptor, lvx_event_get_user_data};
 use core::{
     cell::RefCell,
@@ -20,6 +20,7 @@ use core::{
 
 use crate::{
     screen::{self, Screen, ScreenActions},
+    services::services_has,
     storage,
 };
 
@@ -125,9 +126,7 @@ fn time(ctx: *const ContextV1) -> Option<&'static CanopusTimeObj> {
 }
 
 extern "C" fn prepare(ctx: *const ContextV1) -> i32 {
-    if time(ctx).is_none()
-        || !unsafe { services_has(ctx, SVC_CONNECT, 1) && services_has(ctx, SVC_FS, 1) }
-    {
+    if time(ctx).is_none() || !unsafe { services_has(ctx, SVC_FS, 1) } {
         return -38;
     }
     unsafe { device::set_context(ctx.cast()) };
@@ -138,6 +137,7 @@ extern "C" fn prepare(ctx: *const ContextV1) -> i32 {
 extern "C" fn activate(ctx: *const ContextV1) -> i32 {
     let Some(time) = time(ctx) else { return -38 };
     let context = ctx.cast::<CanopusContext>();
+    let sync_available = unsafe { services_has(ctx, SVC_CONNECT, 1) };
     with_state(|state| {
         if !state.context.is_null() {
             return -16;
@@ -146,19 +146,24 @@ extern "C" fn activate(ctx: *const ContextV1) -> i32 {
         if timer < 0 {
             return timer;
         }
-        let expiry_timer = unsafe {
-            (time.timer_create)(
-                ctx,
-                TRANSACTION_TIMEOUT_MS as u32,
-                0,
-                expire_sync,
-                null_mut(),
-            )
+        let expiry_timer = if sync_available {
+            let expiry_timer = unsafe {
+                (time.timer_create)(
+                    ctx,
+                    TRANSACTION_TIMEOUT_MS as u32,
+                    0,
+                    expire_sync,
+                    null_mut(),
+                )
+            };
+            if expiry_timer < 0 {
+                unsafe { (time.timer_destroy)(ctx, timer) };
+                return expiry_timer;
+            }
+            expiry_timer
+        } else {
+            -1
         };
-        if expiry_timer < 0 {
-            unsafe { (time.timer_destroy)(ctx, timer) };
-            return expiry_timer;
-        }
         state.receiver.reset_session();
         state.storage_error = !state
             .receiver
@@ -167,19 +172,32 @@ extern "C" fn activate(ctx: *const ContextV1) -> i32 {
         state.timer = timer;
         state.expiry_timer = expiry_timer;
         state.clock = Clock::new();
-        if let Err(error) = connect::listen(context, receive, null_mut()) {
-            state.context = null();
-            state.timer = -1;
-            state.expiry_timer = -1;
-            unsafe {
-                (time.timer_destroy)(ctx, timer);
-                (time.timer_destroy)(ctx, expiry_timer);
+        if sync_available {
+            if let Err(error) = connect::listen(context, receive, null_mut()) {
+                state.context = null();
+                state.timer = -1;
+                state.expiry_timer = -1;
+                unsafe {
+                    (time.timer_destroy)(ctx, timer);
+                    (time.timer_destroy)(ctx, expiry_timer);
+                }
+                return error;
             }
-            return error;
         }
         0
     })
     .unwrap_or(-16)
+}
+
+extern "C" fn query(writer: *mut StatusWriterV1) -> i32 {
+    let Some(writer) = (unsafe { writer.as_mut() }) else {
+        return -1;
+    };
+    if !unsafe { canopus_runtime::status_put_u32(writer, u32::from_le_bytes(*b"BATH")) } {
+        return -1;
+    }
+    canopus_runtime::status_writer_publish(writer);
+    0
 }
 
 #[no_mangle]
@@ -199,7 +217,9 @@ pub extern "C" fn canopus_mod_stop(ctx: *const ContextV1) -> i32 {
         ]
     })
     .unwrap_or([-1; 2]);
-    let _ = connect::unlisten(ctx.cast());
+    if unsafe { services_has(ctx, SVC_CONNECT, 1) } {
+        let _ = connect::unlisten(ctx.cast());
+    }
     if let Some(time) = time(ctx) {
         for timer in timers.into_iter().filter(|timer| *timer >= 0) {
             unsafe { (time.timer_destroy)(ctx, timer) };
@@ -451,6 +471,13 @@ extern "C" fn delete_drag(event: Obj) {
 extern "C" fn publish(ctx: *const ContextV1, stage: u32) -> i32 {
     with_state(|state| match stage {
         1 if !state.registered => {
+            if !unsafe { services_has(ctx, SVC_LAUNCHER, 1) } {
+                return -38;
+            }
+            let Some(launcher) = (unsafe { (*ctx.cast::<CanopusContext>()).launcher.as_ref() })
+            else {
+                return -38;
+            };
             let page = addr_of_mut!(DESCRIPTOR);
             unsafe {
                 (*page).page_name = c"bandtotp_home".as_ptr().cast_mut().cast();
@@ -477,13 +504,12 @@ extern "C" fn publish(ctx: *const ContextV1, stage: u32) -> i32 {
                 pages: pages.as_ptr(),
                 page_count: pages.len() as u32,
             };
-            match unsafe { launcher::register_app(ctx.cast(), &entry) } {
-                Ok(_) => {
-                    state.registered = true;
-                    0
-                }
-                Err(error) => error,
+            let result = unsafe { (launcher.register_app)(ctx, &entry) };
+            if result < 0 {
+                return result;
             }
+            state.registered = true;
+            0
         }
         1 => 0,
         2 if state.registered => 0,
@@ -520,7 +546,7 @@ pub static canopus_module_descriptor: ModuleDescriptorV1 = ModuleDescriptorV1 {
     activate: Some(activate),
     deactivate: Some(canopus_mod_stop),
     stop: Some(canopus_mod_stop),
-    query: None,
+    query: Some(query),
     publish_native_app: None,
     publish_native_app_stage: Some(publish),
 };
