@@ -40,7 +40,6 @@ struct DrawBuffer {
 
 type Rgb = [u16; 3];
 
-static mut WORK: [Rgb; PIXELS] = [[0; 3]; PIXELS];
 static mut PENDING: *mut DrawBuffer = ptr::null_mut();
 static mut IMAGE: *mut DrawBuffer = ptr::null_mut();
 
@@ -111,11 +110,21 @@ pub unsafe fn capture(root: Obj) -> *const c_void {
             transmute(P67_BLUR_CACHE_INVALIDATE_CALLABLE);
         invalidate(1, data, len);
         barrier();
-        let work = &mut *ptr::addr_of_mut!(WORK);
+        let context = super::context();
+        let allocation = canopus_runtime::mem::alloc(context, size_of::<[Rgb; PIXELS]>());
+        if allocation.is_null() {
+            destroy(input);
+            return ptr::null();
+        }
+        let work = allocation.cast::<[Rgb; PIXELS]>();
+        work.write_bytes(0, 1);
+        let work = &mut *work;
         downsample(slice::from_raw_parts(data, len), stride, work);
 
         // 复用快照空间进行两轴滤波，完成后压暗并转换为 RGB565。
-        let scratch = &mut *data.cast::<[Rgb; PIXELS]>();
+        let scratch = data.cast::<[Rgb; PIXELS]>();
+        scratch.write_bytes(0, 1);
+        let scratch = &mut *scratch;
         box_pass(work, scratch, false);
         box_pass(scratch, work, true);
         // 采用固件分配的行跨度，图片解码器可直接读取更新后的像素。
@@ -129,6 +138,7 @@ pub unsafe fn capture(root: Obj) -> *const c_void {
             if first_image && !image.is_null() {
                 destroy(image);
             }
+            canopus_runtime::mem::free(context, allocation);
             destroy(input);
             return ptr::null();
         };
@@ -138,6 +148,7 @@ pub unsafe fn capture(root: Obj) -> *const c_void {
                 pixel.copy_from_slice(&darken_rgb565(color).to_le_bytes());
             }
         }
+        canopus_runtime::mem::free(context, allocation);
         destroy(input);
         clean_cache();
         IMAGE = image;
