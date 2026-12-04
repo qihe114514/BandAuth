@@ -33,7 +33,7 @@ pub const ASSETS: &[(&str, &[u8])] = &[
     ),
 ];
 
-pub unsafe fn buttons(parent: Obj, root: Obj, y: i32, width: i32) {
+pub unsafe fn buttons(parent: Obj, overlay: Obj, y: i32, width: i32) {
     for (index, (label, kind, action)) in [
         (
             "Neutral\0",
@@ -54,7 +54,7 @@ pub unsafe fn buttons(parent: Obj, root: Obj, y: i32, width: i32) {
                 label,
                 kind,
                 action,
-                root as usize,
+                overlay as usize,
             )
         };
     }
@@ -113,9 +113,15 @@ fn show(
         timeout_ms: (timeout != 0).then_some(timeout),
     };
     unsafe {
-        let root = lvx_event_get_user_data(event) as Obj;
-        confirmation_overlay::show_with_options_in(
-            root, aeris_ui::device::display_profile().viewport, style, icon, title, options,
+        let overlay = lvx_event_get_user_data(event) as Obj;
+        confirmation_overlay::show_with_options_in_layer(
+            crate::gallery::backdrop_root(),
+            overlay,
+            aeris_ui::device::display_profile().viewport,
+            style,
+            icon,
+            title,
+            options,
         );
     }
 }

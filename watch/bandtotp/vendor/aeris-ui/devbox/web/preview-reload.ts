@@ -77,6 +77,12 @@ export function usePreviewReload(onCommit: (device: string, frame: HTMLIFrameEle
     publish(next);
   }
 
+  function resetPublication() {
+    publication.current = null;
+    publish(Object.fromEntries(Object.entries(current.current).map(([device, { active }]) =>
+      [device, { active: { ...active, build: null } }])));
+  }
+
   function setPublication(build: number | null) {
     publication.current = build;
     const next = { ...current.current };
@@ -179,5 +185,5 @@ export function usePreviewReload(onCommit: (device: string, frame: HTMLIFrameEle
     }
   }
 
-  return { slots, frames, open, sync, setPublication, reload };
+  return { slots, frames, open, sync, setPublication, resetPublication, reload };
 }

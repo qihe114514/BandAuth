@@ -646,6 +646,18 @@ pub(super) fn busy() -> bool {
     unsafe { DIALOG.phase != Phase::Hidden }
 }
 
+pub(super) fn route_back() -> bool {
+    let state = unsafe { &mut *core::ptr::addr_of_mut!(DIALOG) };
+    match state.phase {
+        Phase::Hidden => false,
+        Phase::Opening | Phase::Open | Phase::Expanding | Phase::Detail => {
+            begin_close(state);
+            true
+        }
+        _ => true,
+    }
+}
+
 pub(super) fn open_confirmation(root: Obj, layers: Layers, motion: Motion) -> bool {
     open_with_transition(root, layers, false, Some(motion))
 }

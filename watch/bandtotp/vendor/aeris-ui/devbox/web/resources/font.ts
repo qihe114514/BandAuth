@@ -10,7 +10,7 @@ export const repertoireLabels: Record<Repertoire, string> = {
   latin: 'Aeris 拉丁字符', digits: '数字与冒号', clock: '时钟', title: '结束标题',
 };
 
-type Glyph = { char: string; advance: number; width: number; height: number; left: number; bottom: number; alpha: Uint8Array };
+export type Glyph = { char: string; advance: number; width: number; height: number; left: number; bottom: number; alpha: Uint8Array };
 export type BitmapFont = { lineHeight: number; baseline: number; glyphs: Glyph[] };
 
 export function decodeFont(bytes: Uint8Array, repertoire: Repertoire): BitmapFont {
@@ -67,92 +67,121 @@ export function encodeFont({ lineHeight, baseline, glyphs }: BitmapFont) {
   return bytes;
 }
 
-// Read the Unicode cmap in an OpenType font so browser fallback glyphs never enter the export.
-function unicodeGlyphs(buffer: ArrayBuffer) {
-  const font = new DataView(buffer);
-  const u16 = (index: number) => font.getUint16(index);
-  const u32 = (index: number) => font.getUint32(index);
-  const directory = Array.from({ length: u16(4) }, (_, index) => 12 + 16 * index);
-  const record = directory.find((index) => u32(index) === 0x636d6170);
-  if (record === undefined) throw new Error('字体缺少 Unicode 字符映射。');
-  const cmap = u32(record + 8);
-  const tables = Array.from({ length: u16(cmap + 2) }, (_, index) => cmap + 4 + index * 8)
-    .filter((index) => u16(index) === 0 || (u16(index) === 3 && [1, 10].includes(u16(index + 2))))
-    .map((index) => cmap + u32(index + 4)).filter((index) => [4, 12].includes(u16(index)));
-  if (!tables.length) throw new Error('字体缺少可用的 Unicode 字符映射。');
-  return (code: number) => tables.some((table) => {
-    if (u16(table) === 12) {
-      const count = u32(table + 12);
-      for (let low = 0, high = count; low < high;) {
-        const mid = Math.floor((low + high) / 2);
-        const index = table + 16 + mid * 12;
-        const start = u32(index), end = u32(index + 4);
-        if (code < start) high = mid;
-        else if (code > end) low = mid + 1;
-        else return u32(index + 8) + code - start !== 0;
-      }
-      return false;
-    }
-    const count = u16(table + 6) / 2;
-    const endCodes = table + 14;
-    const startCodes = endCodes + count * 2 + 2;
-    for (let i = 0; i < count; i++) {
-      if (code > u16(endCodes + i * 2)) continue;
-      const start = u16(startCodes + i * 2);
-      if (code < start) return false;
-      const delta = u16(startCodes + count * 2 + i * 2);
-      const offsetField = startCodes + count * 4 + i * 2;
-      const offset = u16(offsetField);
-      if (!offset) return ((code + delta) & 65535) !== 0;
-      const glyph = u16(offsetField + offset + (code - start) * 2);
-      return glyph !== 0 && ((glyph + delta) & 65535) !== 0;
-    }
-    return false;
-  });
+export function codePointLabel(code: number) {
+  return 'U+' + code.toString(16).toUpperCase().padStart(4, '0');
 }
 
-export async function rasterFont(buffer: ArrayBuffer, px: number, repertoire: Repertoire): Promise<BitmapFont> {
-  if (!Number.isInteger(px) || px < 6 || px > 96) throw new Error('字号须为 6–96 px 的整数。');
-  const chars = Array.from(repertoires[repertoire]);
+function readCoverage(table: DataView, coverage: Uint8Array) {
+  const u16 = (offset: number) => table.getUint16(offset);
+  const format = u16(0);
+  if (format === 4) {
+    const segments = u16(6) / 2;
+    let previousEnd = -1;
+    for (let i = 0; i < segments; i++) {
+      const end = u16(14 + i * 2);
+      const start = u16(16 + segments * 2 + i * 2);
+      if (start <= previousEnd || end < start) throw new RangeError();
+      previousEnd = end;
+      // The terminal segment can use a sentinel offset instead of a glyph array entry.
+      if (start === 0xffff) continue;
+      const delta = u16(16 + segments * 4 + i * 2);
+      const offsetField = 16 + segments * 6 + i * 2;
+      const offset = u16(offsetField);
+      for (let code = start; code <= end; code++) {
+        const glyph = offset ? u16(offsetField + offset + (code - start) * 2) : code;
+        if ((!offset || glyph) && ((glyph + delta) & 0xffff)) coverage[code] = 1;
+      }
+    }
+  } else if (format === 12 || format === 13) {
+    const count = table.getUint32(12);
+    let previousEnd = -1;
+    for (let i = 0; i < count; i++) {
+      const offset = 16 + i * 12;
+      const start = table.getUint32(offset);
+      const end = table.getUint32(offset + 4);
+      const glyph = table.getUint32(offset + 8);
+      if (start <= previousEnd || end < start || end >= coverage.length) throw new RangeError();
+      previousEnd = end;
+      if (format === 12 || glyph) coverage.fill(1, start + Number(!glyph), end + 1);
+    }
+  } else if (format === 0) {
+    for (let code = 0; code < 256; code++) {
+      if (table.getUint8(6 + code)) coverage[code] = 1;
+    }
+  } else {
+    const start = format === 6 ? u16(6) : table.getUint32(12);
+    const count = format === 6 ? u16(8) : table.getUint32(16);
+    if (start + count > coverage.length) throw new RangeError();
+    for (let i = 0; i < count; i++) {
+      if (u16((format === 6 ? 10 : 20) + i * 2)) coverage[start + i] = 1;
+    }
+  }
+}
+
+export function fontCodePoints(buffer: ArrayBuffer) {
   try {
-    const glyphExists = unicodeGlyphs(buffer);
-    const missing = chars.filter((char) => !glyphExists(char.codePointAt(0)!));
-    if (missing.length) throw new Error('字体缺少字符 ' + missing.map((char) =>
-      /\s/u.test(char) ? 'U+' + char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') : char).join('、'));
+    const font = new DataView(buffer);
+    const directory = Array.from({ length: font.getUint16(4) }, (_, index) => 12 + 16 * index);
+    const record = directory.find((index) => font.getUint32(index) === 0x636d6170);
+    if (record === undefined) throw new Error('字体缺少 Unicode 字符映射。');
+    const cmap = new DataView(buffer, font.getUint32(record + 8), font.getUint32(record + 12));
+    const coverage = new Uint8Array(0x110000);
+    const seen = new Set<number>();
+    for (let i = 0; i < cmap.getUint16(2); i++) {
+      const record = 4 + i * 8;
+      const platform = cmap.getUint16(record);
+      const encoding = cmap.getUint16(record + 2);
+      if (platform !== 0 && !(platform === 3 && (encoding === 1 || encoding === 10))) continue;
+      const offset = cmap.getUint32(record + 4);
+      if (seen.has(offset)) continue;
+      const format = cmap.getUint16(offset);
+      if (![0, 4, 6, 10, 12, 13].includes(format)) continue;
+      const length = format < 8 ? cmap.getUint16(offset + 2) : cmap.getUint32(offset + 4);
+      if (offset + length > cmap.byteLength) throw new RangeError();
+      readCoverage(new DataView(buffer, cmap.byteOffset + offset, length), coverage);
+      seen.add(offset);
+    }
+    if (!seen.size) throw new Error('字体缺少可用的 Unicode 字符映射。');
+    const codes = new Set<number>();
+    for (let code = 0; code < coverage.length; code++) {
+      if (coverage[code] && (code < 0xd800 || code > 0xdfff)) codes.add(code);
+    }
+    return codes;
   } catch (error) {
     if (error instanceof RangeError) throw new Error('OpenType 字体的字符映射无效。');
     throw error;
   }
-  const face = new FontFace('DevBoxA8' + crypto.randomUUID().replaceAll('-', ''), buffer);
-  await face.load();
-  document.fonts.add(face);
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 512;
-    const context = canvas.getContext('2d', { willReadFrequently: true })!;
-    context.font = px + 'px ' + face.family;
-    let ascent = 0, baseline = 0;
-    const glyphs = chars.map((char) => {
-      const bounds = context.measureText(char);
-      const left = -Math.ceil(bounds.actualBoundingBoxLeft);
-      const top = -Math.ceil(bounds.actualBoundingBoxAscent);
-      const right = Math.ceil(bounds.actualBoundingBoxRight);
-      const bottom = Math.ceil(bounds.actualBoundingBoxDescent);
-      const advance = Math.round(bounds.width);
-      const width = Math.max(0, right - left), height = Math.max(0, bottom - top);
-      if (!width || !height) return { char, advance, width: 0, height: 0, left: 0, bottom: 0, alpha: new Uint8Array() };
-      if (width > 255 || height > 255) throw new Error('字形尺寸超出 A8 格式限制。');
-      context.clearRect(0, 0, width, height);
-      context.fillText(char, -left, -top);
-      const rgba = context.getImageData(0, 0, width, height).data;
-      const alpha = new Uint8Array(width * height);
-      for (let index = 0; index < alpha.length; index++) alpha[index] = rgba[index * 4 + 3];
-      ascent = Math.max(ascent, -top);
-      baseline = Math.max(baseline, bottom);
-      return { char, advance, width, height, left, bottom: -bottom, alpha };
-    });
-    return { lineHeight: ascent + baseline + 1, baseline, glyphs };
-  } finally {
-    document.fonts.delete(face);
-  }
+}
+
+export function rasterFont(family: string, coverage: ReadonlySet<number>, px: number, repertoire: Repertoire): BitmapFont {
+  if (!Number.isInteger(px) || px < 6 || px > 96) throw new Error('字号须为 6–96 px 的整数。');
+  const chars = Array.from(repertoires[repertoire]);
+  const missing = chars.filter((char) => !coverage.has(char.codePointAt(0)!));
+  if (missing.length) throw new Error('字体缺少字符 ' + missing.map((char) =>
+    /\s/u.test(char) ? codePointLabel(char.codePointAt(0)!) : char).join('、'));
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const context = canvas.getContext('2d', { willReadFrequently: true })!;
+  context.font = px + 'px ' + family;
+  let ascent = 0, baseline = 0;
+  const glyphs = chars.map((char) => {
+    const bounds = context.measureText(char);
+    const left = -Math.ceil(bounds.actualBoundingBoxLeft);
+    const top = -Math.ceil(bounds.actualBoundingBoxAscent);
+    const right = Math.ceil(bounds.actualBoundingBoxRight);
+    const bottom = Math.ceil(bounds.actualBoundingBoxDescent);
+    const advance = Math.round(bounds.width);
+    const width = Math.max(0, right - left), height = Math.max(0, bottom - top);
+    if (!width || !height) return { char, advance, width: 0, height: 0, left: 0, bottom: 0, alpha: new Uint8Array() };
+    if (width > 255 || height > 255) throw new Error('字形尺寸超出 A8 格式限制。');
+    context.clearRect(0, 0, width, height);
+    context.fillText(char, -left, -top);
+    const rgba = context.getImageData(0, 0, width, height).data;
+    const alpha = new Uint8Array(width * height);
+    for (let index = 0; index < alpha.length; index++) alpha[index] = rgba[index * 4 + 3];
+    ascent = Math.max(ascent, -top);
+    baseline = Math.max(baseline, bottom);
+    return { char, advance, width, height, left, bottom: -bottom, alpha };
+  });
+  return { lineHeight: ascent + baseline + 1, baseline, glyphs };
 }

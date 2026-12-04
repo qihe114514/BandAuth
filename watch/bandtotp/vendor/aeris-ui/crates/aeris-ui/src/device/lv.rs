@@ -117,17 +117,25 @@ pub fn text_px(object: Obj, width: i32, height: i32, align: u32, font: Font, px:
             3 => source_width,
             _ => source_width / 2,
         };
-        let offset_x = match align {
-            1 => 0,
-            3 => width - source_width,
-            _ => (width - source_width) / 2,
-        };
+        let offset_x = text_translation_x(width, align, font, px);
         style(object, TRANSLATE_X, offset_x as u32);
         style(object, TRANSLATE_Y, 0);
         style(object, TRANSFORM_PIVOT_X, pivot_x as u32);
         style(object, TRANSFORM_PIVOT_Y, 0);
         style(object, TRANSFORM_SCALE_X, scale as u32);
         style(object, TRANSFORM_SCALE_Y, scale as u32);
+    }
+}
+
+pub(super) fn text_translation_x(width: i32, align: u32, font: Font, px: i32) -> i32 {
+    if cfg!(any(feature = "gallery-assets", target_os = "emscripten")) || px <= 0 {
+        return 0;
+    }
+    let source_width = (width * font.base_px() + px - 1) / px;
+    match align {
+        1 => 0,
+        3 => width - source_width,
+        _ => (width - source_width) / 2,
     }
 }
 

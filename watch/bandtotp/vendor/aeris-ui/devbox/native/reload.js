@@ -205,6 +205,7 @@ function createPreviewReload({ stage, storage, contains, inspect, hit, scrolling
     if (!id) return undefined;
     const current = tree();
     const node = current.byId.get(id);
+    if (node?.component === "AerisUI.RouteShield") return undefined;
     const path = node && pathTo(node, current);
     if (!path) return null;
     return { path, page: screen(current), node };
@@ -261,8 +262,11 @@ function createPreviewReload({ stage, storage, contains, inspect, hit, scrolling
 
   function back() {
     if (live && !invalid) {
-      changed();
-      record({ kind: "back", page: screen(tree()) });
+      const current = tree();
+      if (!current.nodes.some((node) => node.component === "AerisUI.RouteShield")) {
+        changed();
+        record({ kind: "back", page: screen(current) });
+      }
     }
     input.back();
   }

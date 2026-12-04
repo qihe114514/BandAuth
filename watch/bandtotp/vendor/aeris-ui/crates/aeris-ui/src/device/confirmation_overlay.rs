@@ -131,7 +131,23 @@ pub unsafe fn show_with_options_in(
     message: &CStr,
     options: Options<'_>,
 ) -> bool {
-    if root.is_null() || dialog::busy() {
+    unsafe { show_with_options_in_layer(root, root, viewport, style, icon, message, options) }
+}
+
+/// Mounts the confirmation in a foreground layer and captures the full root.
+///
+/// # Safety
+/// Call on the UI thread with live objects covering the viewport.
+pub unsafe fn show_with_options_in_layer(
+    root: Obj,
+    parent: Obj,
+    viewport: Viewport,
+    style: Style,
+    icon: Option<Icon<'_>>,
+    message: &CStr,
+    options: Options<'_>,
+) -> bool {
+    if root.is_null() || parent.is_null() || dialog::busy() {
         return false;
     }
     let (path, width, height) = icon.map_or(
@@ -206,7 +222,7 @@ pub unsafe fn show_with_options_in(
     if text_width <= 0 || disc_size <= 0 || (options.description.is_some() && body_height < line) {
         return false;
     }
-    let Some(layers) = (unsafe { dialog::layers_in(root, viewport) }) else {
+    let Some(layers) = (unsafe { dialog::layers_in(parent, viewport) }) else {
         return false;
     };
     let (disc, glyph, text, body) = unsafe {

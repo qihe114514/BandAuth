@@ -40,9 +40,13 @@ macro_rules! devbox_app {
 #[doc(hidden)]
 pub unsafe fn boot(start: impl FnOnce(Obj) -> bool) -> i32 {
     std::panic::set_hook(std::boxed::Box::new(|info| {
-        if let Some(location) = info.location() {
-            let file = location.file().as_bytes();
-            unsafe { bindings::gallery_panic(file.as_ptr(), file.len(), location.line()) };
+        let (file, line, column) = info.location()
+            .map_or(("", 0, 0), |location| (location.file(), location.line(), location.column()));
+        let message = info.payload().downcast_ref::<&str>().copied()
+            .or_else(|| info.payload().downcast_ref::<std::string::String>().map(std::string::String::as_str))
+            .unwrap_or("Rust panic");
+        unsafe {
+            bindings::gallery_panic(file.as_ptr(), file.len(), line, column, message.as_ptr(), message.len());
         }
     }));
     crate::theme::apply_devbox_overrides();

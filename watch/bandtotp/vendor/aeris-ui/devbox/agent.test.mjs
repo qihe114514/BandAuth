@@ -44,6 +44,17 @@ test('Agent CLI observes and operates Gallery in DemoMode', { timeout: 150_000 }
     assert.equal(JSON.parse(failure.stdout).error.code, code);
     return true;
   });
+  async function settledRoute(component, ...args) {
+    const deadline = Date.now() + 5_000;
+    do {
+      const screen = await agent('snapshot', ...args);
+      const visible = screen.nodes.filter((node) => !node.hidden);
+      if (visible.some((node) => node.component === component)
+          && !visible.some((node) => node.component === 'AerisUI.RouteShield')) return screen;
+      await delay(40);
+    } while (Date.now() < deadline);
+    assert.fail('Route did not settle at ' + component);
+  }
 
   const { buildId, previewId } = await agent('wait');
   const { nodes, device } = await agent('snapshot');
@@ -53,9 +64,9 @@ test('Agent CLI observes and operates Gallery in DemoMode', { timeout: 150_000 }
   const inputs = nodes.find((node) => node.value === 'Input Controls' && !node.hidden);
   const [x, y] = [String(inputs.x + 10), String(inputs.y + 10)];
   await agent('tap', x, y, '--preview', previewId);
-  assert((await agent('snapshot')).nodes.some((node) => node.component === 'AerisUI.NumericWheel' && !node.hidden));
+  await settledRoute('AerisUI.NumericWheel');
   await agent('back', '--preview', previewId);
-  const home = (await agent('snapshot')).nodes;
+  const home = (await settledRoute('AerisUI.Pager')).nodes;
   assert(home.some((node) => node.value === 'Gallery' && !node.hidden));
 
   const band11 = 'xiaomi-band-11-4.100.155';
@@ -73,10 +84,10 @@ test('Agent CLI observes and operates Gallery in DemoMode', { timeout: 150_000 }
   const narrowInputs = narrow.nodes.find((node) => node.value === 'Inputs');
   await agent('tap', String(narrowInputs.x + 10), String(narrowInputs.y + 10),
     '--preview', narrow.previewId, '--device', band11);
-  assert((await agent('snapshot', '--device', band11)).nodes.some((node) =>
+  assert((await settledRoute('AerisUI.NumericWheel', '--device', band11)).nodes.some((node) =>
     node.component === 'AerisUI.NumericWheel' && node.width === 188 && !node.hidden));
 
-  const feedbackDot = home.filter((node) => node.component === 'AerisUI.PageIndicatorDot')
+  const feedbackDot = home.filter((node) => node.component === 'AerisUI.PageIndicatorDot' && !node.hidden)
     .sort((a, b) => a.x - b.x).at(-1);
   await agent('tap', String(feedbackDot.x + 4), String(feedbackDot.y + 4), '--preview', previewId);
   let feedback;
@@ -130,9 +141,10 @@ test('Agent CLI observes and operates Gallery in DemoMode', { timeout: 150_000 }
     return result;
   };
   await agent('back', '--preview', narrow.previewId, '--device', band11);
+  await settledRoute('AerisUI.Pager', '--device', band11);
   for (const device of ['xiaomi-band-10-pro-3.101.043', band11]) {
     let screen = await request('snapshot', device);
-    const dot = screen.nodes.filter((node) => node.component === 'AerisUI.PageIndicatorDot')
+    const dot = screen.nodes.filter((node) => node.component === 'AerisUI.PageIndicatorDot' && !node.hidden)
       .sort((a, b) => a.x - b.x).at(-1);
     await request('tap', device, { points: [dot.x + 3, dot.y + 3], preview: screen.previewId });
     await delay(350);
@@ -285,7 +297,7 @@ test('Agent scopes live preview, input and scenes to the selected device', { tim
   });
   const lines = createInterface({ input: server.stdout });
   const [line] = await Promise.race([once(lines, 'line'), exited.then(() => assert.fail('Server exited before startup'))]);
-  const { session } = JSON.parse(line);
+  const { session, url } = JSON.parse(line);
   const agent = async (...args) => {
     const { stdout } = await exec(process.execPath, ['--input-type=module', '--eval', client, '--', ...args, '--session', session]);
     return JSON.parse(stdout);
@@ -317,6 +329,22 @@ test('Agent scopes live preview, input and scenes to the selected device', { tim
   const stockAfter = await agent('status');
   assert.equal(stockAfter.scene, 'layout-settings');
   assert.equal(stockAfter.preview.previewId, stock.previewId);
+
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launch();
+  try {
+    const project = await fetch(url + '/devbox-project.json').then((response) => response.json());
+    assert.equal(project.workbenchHmr, false);
+    const page = await browser.newPage();
+    await page.route('**/devbox-ping', (route) => route.abort());
+    await page.goto(url);
+    await page.getByText('DevBox 服务已断开', { exact: true }).waitFor();
+    await page.unroute('**/devbox-ping');
+    await page.getByRole('button', { name: '重试', exact: true }).click();
+    await page.getByText('已重新连接', { exact: true }).waitFor();
+  } finally {
+    await browser.close();
+  }
 
   // Both modal components must capture a real blurred image at the device's size.
   for (const device of ['xiaomi-band-10-pro-3.101.043', capsule, 'redmi-watch', 'round-390']) {

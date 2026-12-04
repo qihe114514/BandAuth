@@ -7,13 +7,14 @@ use aeris_ui::{
         cards::{self as widgets, Choice},
         checkbox::{self, Checkbox},
         confirmation_overlay, dialog,
-        header::{HeaderBar, HeaderOptions, HeaderStyle},
+        header::{HeaderBar, HeaderOptions, HeaderStyle, RouteTitle},
         lv::{self, Font, Obj},
         option_grid::{self, OptionItem, OptionTitle},
         page as ui,
         page_indicator::{self, Indicator},
         progress_ring::Ring,
         rolling_number::RollingNumber,
+        router::RouteLayers,
         stepped_slider::SteppedSlider,
     },
     geometry::{Rect, Viewport},
@@ -68,18 +69,13 @@ fn demo() -> &'static mut Demo {
     unsafe { &mut *core::ptr::addr_of_mut!(DEMO) }
 }
 
-pub unsafe fn create(parent: Obj) -> i32 {
+pub unsafe fn create(layers: RouteLayers) -> Result<Option<RouteTitle>, i32> {
     let viewport = aeris_ui::device::display_profile().viewport;
     let safe = viewport.bounds();
     unsafe {
-        let root = ui::screen_in(parent, viewport);
-        if root.is_null() {
-            return -1;
-        }
-        let pager = lv::pager(root, safe.w, safe.h);
+        let pager = lv::pager(layers.body, safe.w, safe.h);
         if pager.is_null() {
-            lvx_object_delete(root);
-            return -1;
+            return Err(-1);
         }
         lvx_object_align(pager, 1, safe.x, safe.y);
         let cards = ui::scroll_in_with_options(
@@ -92,39 +88,38 @@ pub unsafe fn create(parent: Obj) -> i32 {
         let buttons = lv::page(pager, safe.w, safe.w, safe.h);
         let feedback = lv::page(pager, 2 * safe.w, safe.w, safe.h);
         if cards.is_null() || buttons.is_null() || feedback.is_null() {
-            lvx_object_delete(root);
-            return -1;
+            return Err(-1);
         }
         // 在卡片页上保留外层分页器的横向手势。
         lvx_object_add_flag(cards, lv::SCROLL_CHAIN);
         lvx_object_add_flag(buttons, lv::CLICKABLE);
         let Some(header) = HeaderBar::new_for_viewport(
-            root,
+            layers.header,
             viewport,
             "Gallery",
             Some(cards),
             HeaderOptions {
                 style: HeaderStyle::Navigation,
                 large_title: true,
-                on_left: Some(native_app::close_gallery),
+                on_left: Some(native_app::back),
                 on_right: None,
             },
         ) else {
-            lvx_object_delete(root);
-            return -1;
+            return Err(-1);
         };
-        let indicator = Indicator::new_for_viewport(root, viewport, select_page);
+        let indicator = Indicator::new_for_viewport(layers.body, viewport, select_page);
         for scroll in [cards, buttons, feedback] {
             ui::scroll_bars(scroll, Some(&header), Some(&indicator));
         }
         let first = 4;
         card_page(cards, safe.w, first + header.content_top());
         button_page(buttons, safe.w, first);
-        feedback_page(root, feedback, viewport, first);
-        demo().root = root;
+        feedback_page(layers, feedback, viewport, first);
+        demo().root = layers.root;
         demo().pager = pager;
         demo().cards = cards;
         demo().width = safe.w;
+        let title = header.route_title();
         demo().header = Some(header);
         demo().indicator = Some(indicator);
         lvx_event_add(cards, scroll, 11, NULL);
@@ -135,8 +130,8 @@ pub unsafe fn create(parent: Obj) -> i32 {
         lvx_event_add(pager, settle_page, 11, NULL);
         lvx_event_add(pager, scroll, 12, NULL);
         scroll(NULL);
+        Ok(title)
     }
-    0
 }
 
 unsafe fn card_page(body: Obj, width: i32, first: i32) {
@@ -477,6 +472,10 @@ fn draw(now: u32) -> bool {
             .is_some_and(|rolling| rolling.draw(now))
 }
 
+pub fn backdrop_root() -> Obj {
+    demo().root
+}
+
 pub fn pause() {
     stop_ticker();
     let state = demo();
@@ -528,7 +527,7 @@ extern "C" fn tick(_timer: Obj) {
 
 const SAMPLES: [([u8; 8], u32); 3] = [(*b"01:24:36", 96), (*b"05:18:42", 176), (*b"12:30:00", 256)];
 
-unsafe fn feedback_page(root: Obj, body: Obj, viewport: Viewport, first: i32) {
+unsafe fn feedback_page(layers: RouteLayers, body: Obj, viewport: Viewport, first: i32) {
     let width = viewport.bounds().w;
     let compact = width < 300;
     unsafe {
@@ -595,7 +594,7 @@ unsafe fn feedback_page(root: Obj, body: Obj, viewport: Viewport, first: i32) {
             0,
         );
         let dialog = dialog::confirm_in(
-            root,
+            layers.overlay,
             viewport,
             if compact {
                 "Confirm\0"
@@ -623,7 +622,7 @@ unsafe fn feedback_page(root: Obj, body: Obj, viewport: Viewport, first: i32) {
                 "Open Dialog\0",
                 CapsuleKind::LargePrimary,
                 dialog::show,
-                root as usize,
+                layers.root as usize,
             );
         }
         let confirmation_y = if compact {
@@ -631,7 +630,7 @@ unsafe fn feedback_page(root: Obj, body: Obj, viewport: Viewport, first: i32) {
         } else {
             button_y + 90
         };
-        confirmation_demo::buttons(body, root, confirmation_y, width);
+        confirmation_demo::buttons(body, layers.overlay, confirmation_y, width);
     }
 }
 

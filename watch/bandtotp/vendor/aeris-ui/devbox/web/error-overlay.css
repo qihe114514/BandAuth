@@ -1,0 +1,476 @@
+.debug-issue-dialog {
+    position: fixed;
+    inset: 0;
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow: hidden;
+    color: #f5f5f5;
+    font-family: "Linoval Sans", system-ui, sans-serif;
+    overscroll-behavior: none;
+    opacity: 0;
+    transition:
+        opacity 0.2s,
+        display 0.2s allow-discrete,
+        overlay 0.2s allow-discrete;
+}
+.debug-issue-dialog[open] {
+    opacity: 1;
+}
+@starting-style {
+    .debug-issue-dialog[open] {
+        opacity: 0;
+    }
+}
+.debug-issue-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.72);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    opacity: 0;
+    transition:
+        opacity 0.2s,
+        display 0.2s allow-discrete,
+        overlay 0.2s allow-discrete;
+}
+.debug-issue-dialog[open]::backdrop {
+    opacity: 1;
+}
+@starting-style {
+    .debug-issue-dialog[open]::backdrop {
+        opacity: 0;
+    }
+}
+.debug-issue-area {
+    position: absolute;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+    inset: 0;
+    padding: 22px;
+    overflow: hidden;
+}
+.debug-issue-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(100%, 840px);
+    min-width: 0;
+}
+.debug-issue-nav,
+.debug-issue-nav-left,
+.debug-issue-nav [role="tablist"],
+.debug-issue-pagination,
+.debug-issue-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.debug-issue-nav {
+    position: relative;
+    z-index: 1;
+    min-height: 34px;
+    padding-inline: 6px;
+    flex-wrap: wrap;
+}
+.debug-issue-project {
+    flex: 1;
+    min-width: 0;
+    text-align: end;
+}
+.debug-issue-project-name {
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.debug-issue-project-versions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: 8px;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.68);
+}
+.debug-issue-nav[data-close-side="right"] > .debug-issue-icon {
+    margin-inline-start: 4px;
+}
+.debug-issue-nav[data-close-side="left"] > .debug-issue-icon {
+    margin-inline-end: 4px;
+}
+.debug-issue-actions {
+    position: relative;
+    z-index: 1;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-block-start: 4px;
+}
+.debug-issue-deck {
+    height: min(440px, 54dvh);
+    min-width: 0;
+}
+.debug-issue-face {
+    --debug-issue-face-background: #202124;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: var(--card-radius, 24px);
+    background: var(--debug-issue-face-background);
+}
+/* CardStack adds a velocity-dependent filter on departing cards even with the poses set to zero. */
+.debug-issue-deck .card-stack__card-visual {
+    filter: none !important;
+}
+.debug-issue-deck .card-stack__dots {
+    display: none;
+}
+.debug-issue-deck .card-stack__card:not(.card-stack__card--front) {
+    pointer-events: none;
+}
+.debug-issue-deck
+    .card-stack__card:not(
+        .card-stack__card--front,
+        .card-stack__card--flyer,
+        .card-stack__card--incoming
+    ):has(.debug-issue-face[data-deck-position^="-"]) {
+    visibility: hidden !important;
+}
+/* Depth follows the actual page order, so cards wrapped behind the last page are excluded. */
+.debug-issue-deck
+    .card-stack__card:has(.debug-issue-face[data-deck-position="1"]) {
+    --debug-issue-rear-opacity: 0.82;
+    --debug-issue-rear-blur: blur(1.5px);
+}
+.debug-issue-deck
+    .card-stack__card:has(.debug-issue-face[data-deck-position="2"]) {
+    --debug-issue-rear-opacity: 0.64;
+    --debug-issue-rear-blur: blur(2px);
+}
+.debug-issue-deck
+    .card-stack__card:not(
+        .card-stack__card--front,
+        .card-stack__card--flyer,
+        .card-stack__card--incoming
+    )
+    > .card-stack__card-visual {
+    opacity: var(--debug-issue-rear-opacity, 1);
+}
+.debug-issue-deck
+    .card-stack:not(:has(.card-stack__card--incoming, .card-stack__card--flyer))
+    .card-stack__card:not(.card-stack__card--front)
+    > .card-stack__card-visual {
+    filter: var(--debug-issue-rear-blur, none) !important;
+}
+@media (width < 600px) {
+    .debug-issue-area {
+        padding: 16px;
+    }
+    .debug-issue-nav[data-close-side="right"] > .debug-issue-icon {
+        margin-inline-start: auto;
+    }
+}
+.debug-issue-dialog button {
+    padding: 3px 7px;
+    border-radius: 10px;
+    color: inherit;
+    font-size: 12px;
+}
+.debug-issue-dialog .debug-issue-icon {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 32px;
+    block-size: 32px;
+    padding: 0;
+}
+.debug-issue-dialog .debug-issue-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 11px;
+    min-height: 34px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.13);
+    white-space: nowrap;
+    backdrop-filter: blur(8px);
+    transition: background 0.3s ease-in-out, scale 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.debug-issue-dialog .debug-issue-pill span {
+font-size: 14px;
+}
+
+@media (width < 400px) {
+    .debug-issue-dialog .debug-issue-pill {
+        gap: 4px;
+        padding-inline: 7px;
+    }
+    .debug-issue-pill svg {
+        width: 14px;
+        height: 14px;
+    }
+}
+.debug-issue-pagination .debug-issue-icon {
+    inline-size: 25px;
+    block-size: 26px;
+}
+.debug-issue-pagination > span {
+    font-variant-numeric: tabular-nums;
+}
+.debug-issue-nav [role="tab"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.debug-issue-nav [role="tab"] svg {
+    color: var(--debug-issue-color);
+}
+
+.debug-issue-dialog button:hover:not(:disabled):not([aria-disabled="true"]),
+.debug-issue-dialog [aria-selected="true"] {
+    background: rgba(255, 255, 255, 0.26);
+}
+.debug-issue-dialog button:active:not(:disabled):not([aria-disabled="true"]),
+.debug-issue-dialog [aria-selected="true"] {
+    scale: 1.05;
+}
+.debug-issue-dialog button:focus-visible,
+.debug-issue-dialog a:focus-visible {
+    outline: 2px solid #aabfff;
+}
+.debug-issue-dialog button:disabled,
+.debug-issue-dialog [aria-disabled="true"] {
+    opacity: 0.55;
+}
+[data-issue-severity="error"] {
+    --debug-issue-color: #ff6b6b;
+}
+[data-issue-severity="warning"] {
+    --debug-issue-color: #ffc53d;
+}
+.debug-issue-header {
+    padding: 16px 20px 10px;
+    flex: none;
+}
+.debug-issue-label {
+    color: var(--debug-issue-color);
+    background: color-mix(in srgb, var(--debug-issue-color) 13%, transparent);
+    padding: 3px 7px;
+    border-radius: 9px;
+    font-size: 12px;
+}
+.debug-issue-header h2 {
+    margin: 7px 0 0;
+    padding: 0 4px;
+    font-size: clamp(15px, 2vw, 20px);
+    font-weight: 750;
+    overflow-wrap: anywhere;
+    max-height: 6em;
+    overflow: auto;
+    letter-spacing: 0.5px;
+    font-variation-settings: "ROND" 100;
+}
+.debug-issue-header h2:focus {
+    outline: none;
+}
+.debug-issue-scroll-wrap {
+    flex: 1;
+    min-height: 0;
+}
+.debug-issue-scroll {
+    height: 100%;
+    background: var(--debug-issue-face-background);
+}
+.debug-issue-face[inert] .cl-scroll-edge {
+    display: none;
+}
+.debug-issue-content {
+    --debug-issue-text-inset: 12px;
+    --debug-issue-mono: "Sarasa Mono SC", ui-monospace, SFMono-Regular, Menlo, monospace;
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+    -webkit-user-select: text;
+    user-select: text;
+    font-size: 13px;
+}
+.debug-issue-scroll-body {
+    padding: 0 12px 22px;
+}
+.debug-issue-content :is(.debug-issue-file, .debug-issue-frame, pre, p) {
+    cursor: text;
+}
+.debug-issue-file,
+.debug-issue-note,
+.debug-issue-repair {
+    padding-inline: var(--debug-issue-text-inset);
+}
+.debug-issue-file {
+    color: rgba(255, 255, 255, 0.72);
+    overflow-wrap: anywhere;
+    margin-bottom: 6px;
+    padding-block-end: 8px;
+    font: 12px/1.55 var(--debug-issue-mono);
+}
+.debug-issue-frame,
+.debug-issue-content pre {
+    font: 12px/1.55 var(--debug-issue-mono);
+    background: rgba(0, 0, 0, 0.23);
+    border-radius: 12px;
+    padding: 8px;
+    overflow: auto;
+    white-space: pre;
+    tab-size: 4;
+}
+.debug-issue-frame > div {
+    display: grid;
+    grid-template-columns: 4ch 1fr;
+    width: max-content;
+    min-width: 100%;
+    border-inline-start: 2px solid transparent;
+    padding-inline: 5px;
+}
+.debug-issue-frame > div[data-highlight="true"] {
+    border-color: var(--debug-issue-color);
+    background: linear-gradient(
+        to right,
+        color-mix(in srgb, var(--debug-issue-color) 16%, transparent) 75%,
+        transparent
+    );
+}
+.debug-issue-frame span {
+    opacity: 0.65;
+    user-select: none;
+}
+.debug-issue-frame > div[data-highlight="true"] span {
+    color: var(--debug-issue-color);
+    opacity: 1;
+}
+.debug-issue-frame code {
+    font: inherit;
+}
+.debug-issue-caret {
+    grid-column: 2;
+    color: var(--debug-issue-color);
+}
+.debug-issue-content p {
+    margin-top: 6px;
+    overflow-wrap: anywhere;
+}
+.debug-issue-repair {
+    margin-block-start: 14px;
+    padding-block-start: 10px;
+    border-block-start: 1px solid rgba(255, 255, 255, .14);
+}
+.debug-issue-repair h3 {
+    margin: 0 0 6px;
+    font-size: 13px;
+    font-weight: 650;
+}
+.debug-issue-repair ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.debug-issue-repair p {
+    margin: 0;
+    color: rgba(255, 255, 255, .76);
+}
+.debug-issue-repair code {
+    padding-inline: .3em;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, .09);
+    color: #f5f5f5;
+    font-family: var(--debug-issue-mono);
+    font-size: .92em;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+.debug-issue-repair .debug-issue-repair-components {
+    margin-block-end: 6px;
+}
+.debug-issue-repair li + li,
+.debug-issue-repair .debug-issue-repair-edits,
+.debug-issue-repair pre {
+    margin-block-start: 6px;
+}
+.debug-issue-repair .debug-issue-repair-edits {
+    padding-inline-start: 10px;
+    border-inline-start: 1px solid rgba(255, 255, 255, .2);
+}
+.debug-issue-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 7px 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    font-size: 12px;
+}
+.debug-issue-footer a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #bbcdff;
+}
+.debug-backend-banner {
+    position: absolute;
+    inset: 12px 12px auto;
+    margin-inline: auto;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    z-index: 5;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+    color: #f5f5f5;
+    cursor: auto;
+    font:
+        12px/1.5 MiSans,
+        system-ui,
+        sans-serif;
+}
+.debug-backend-banner .debug-glass-material {
+    z-index: -1;
+}
+.debug-backend-banner strong {
+    display: block;
+}
+.debug-backend-banner button {
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.14);
+    white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+    .debug-issue-dialog {
+        --cl-duration-reduced: 0ms;
+    }
+    .debug-issue-dialog,
+    .debug-issue-dialog::backdrop {
+        transition: none;
+    }
+}
+
+.debug-warning-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    border-radius: 8px;
+    padding: 4px 7px;
+    font-size: 12px;
+    color: light-dark(#775000, #ffc53d);
+    background: light-dark(#ffedbd, #533a15);
+}

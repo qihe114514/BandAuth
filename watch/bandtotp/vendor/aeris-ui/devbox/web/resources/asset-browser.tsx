@@ -10,8 +10,8 @@ import { BitmapTool } from './bitmap-tool';
 import { Action, DetailRows, FilePicker, Message, PixelPreview, ResourceSelect, useResult, type InputFile } from './controls';
 import { fetchResource, fileFormat, fileKind, formatBytes, imageAccept, pixelCanvas, readImage, readThumbnail,
   supportsImage, type ResourceFile } from './files';
-import { decodeFont, fontRepertoire, repertoireLabels } from './font';
-import { FontSpecimen } from './font-tool';
+import { repertoireLabels } from './font';
+import { BitmapSample, FontSpecimen, useFontAsset } from './font-preview';
 
 type Runtime = NonNullable<PreviewWindow['aerisDebugger']>;
 type RuntimeBitmap = { scope: 'runtime'; path: string; width: number; height: number; size: number; uses?: PreviewNode[] };
@@ -39,6 +39,13 @@ async function readEntry(entry: Entry, runtime: Runtime | undefined, signal: Abo
 const thumbnailLoads = new WeakMap<Element, () => void>();
 let thumbnailObserver: IntersectionObserver | undefined;
 
+function FontThumbnail({ blob, name }: { blob?: Blob; name: string }) {
+  const { bitmap, family, thumbnail } = useFontAsset(blob, name);
+  if (bitmap && thumbnail) return <BitmapSample data={bitmap} text={thumbnail} decorative />;
+  if (family && thumbnail) return <span className="debug-font-thumbnail-text" style={{ fontFamily: family }}>{thumbnail}</span>;
+  return <TextAaIcon size={29} weight="duotone" />;
+}
+
 function AssetThumbnail({ entry, runtime, revision }: { entry: Entry; runtime?: Runtime; revision: number }) {
   const name = nameOf(entry);
   const image = fileKind(name) === 'image';
@@ -47,7 +54,7 @@ function AssetThumbnail({ entry, runtime, revision }: { entry: Entry; runtime?: 
   const [near, setNear] = useState(false);
   useEffect(() => {
     const element = preview.current;
-    if (!image || !element || near) return;
+    if (!element || near) return;
     thumbnailObserver ??= new IntersectionObserver((entries, observer) => {
       for (const item of entries) {
         if (!item.isIntersecting) continue;
@@ -61,17 +68,20 @@ function AssetThumbnail({ entry, runtime, revision }: { entry: Entry; runtime?: 
       thumbnailObserver?.unobserve(element);
       thumbnailLoads.delete(element);
     };
-  }, [near, image]);
-  const { value: pixels } = useResult(async (signal) => {
-    if (!near || !image) return;
+  }, [near]);
+  const { value } = useResult(async (signal) => {
+    if (!near) return;
     const blob = await readEntry(entry, runtime, signal);
-    if (!signal.aborted) return readThumbnail(blob, name, 120);
+    if (signal.aborted) return;
+    return image ? { pixels: await readThumbnail(blob, name, 120) } : { blob };
   }, [near, image, entry.scope, entry.path, entry.scope === 'local' ? entry.blob : undefined, runtime, revision]);
+  const pixels = value?.pixels;
   useEffect(() => { if (canvas.current && pixels) pixelCanvas(pixels, canvas.current); }, [pixels]);
 
-  const Icon = image ? ImageIcon : TextAaIcon;
   return <span ref={preview} aria-hidden="true" className="debug-resource-thumbnail" data-image={!!pixels}>
-    {pixels ? <canvas ref={canvas} /> : <Icon size={29} weight="duotone" />}
+    {pixels ? <canvas ref={canvas} /> : image
+      ? <ImageIcon size={29} weight="duotone" />
+      : <FontThumbnail blob={value?.blob} name={name} />}
   </span>;
 }
 
@@ -86,12 +96,7 @@ function AssetDetail({ entry, runtime, revision, openFont, openNode }: {
     [entry.path, entry.scope, entry.scope === 'local' ? entry.blob : undefined, runtime, revision]);
   const decoded = useResult(async () => kind === 'image' && file.value ? readImage(file.value, name) : undefined,
     [file.value, kind, name]);
-  const font = useResult(async () => {
-    if (format !== 'font' || !file.value) return;
-    const bytes = new Uint8Array(await file.value.arrayBuffer());
-    const repertoire = fontRepertoire(name, bytes);
-    return { repertoire, ...decodeFont(bytes, repertoire) };
-  }, [file.value, format, name]);
+  const font = useFontAsset(kind === 'font' ? file.value : undefined, name);
   const dimensions = decoded.value ?? (entry.scope === 'runtime' ? entry : undefined);
   const uses = entry.scope === 'runtime' ? entry.uses : undefined;
 
@@ -106,13 +111,13 @@ function AssetDetail({ entry, runtime, revision, openFont, openNode }: {
         ...(dimensions && (format === 'bin' || format === 'bin.lz4') ? [['像素格式', 'ARGB8888'] as [string, string]] : []),
         ...(dimensions && format === 'bin.lz4'
           ? [['解包后大小', formatBytes(dimensions.width * dimensions.height * 4 + 12)] as [string, string]] : []),
-        ...(font.value ? [
-          ['字符集', repertoireLabels[font.value.repertoire]], ['字形数', String(font.value.glyphs.length)], ['行高', font.value.lineHeight + ' px'],
+        ...(font.bitmap && font.repertoire ? [
+          ['字符集', repertoireLabels[font.repertoire]], ['字形数', String(font.bitmap.glyphs.length)], ['行高', font.bitmap.lineHeight + ' px'],
         ] as [string, string][] : []),
       ]} />
-      {kind === 'font' && format !== 'font' && file.value && <FontSpecimen blob={file.value} />}
-      {(file.pending || (file.value && (kind === 'image' ? decoded.pending : format === 'font' && font.pending))) && <Message>正在读取资源…</Message>}
-      {(file.error || decoded.error || font.error) && <Message error>{file.error || decoded.error || font.error}</Message>}
+      {kind === 'font' && file.value && <FontSpecimen font={font} />}
+      {(file.pending || (kind === 'image' && file.value && decoded.pending)) && <Message>正在读取资源…</Message>}
+      {(file.error || decoded.error) && <Message error>{file.error || decoded.error}</Message>}
       <div className="debug-resource-actions">
         <Action disabled={!file.value} onPress={() => { if (file.value) downloadBlob(file.value, name); }}>下载原件</Action>
         {['font', 'ttf', 'otf'].includes(format) && <Action disabled={!file.value}

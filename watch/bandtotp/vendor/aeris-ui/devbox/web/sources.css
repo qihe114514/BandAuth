@@ -101,3 +101,19 @@
 .debug-source-code .hljs-comment { color: var(--debug-muted); }
 .debug-source-message { padding: 8px 10px; color: var(--debug-muted); }
 .debug-source-footer { margin-top: auto; border-top: 1px solid var(--debug-divider); color: var(--debug-muted); font-size: 12px; }
+
+.debug-source-toolbar select {
+  max-width: min(10rem, 35%);
+  border-radius: 6px;
+  padding-inline: 4px;
+  color: inherit;
+  background: var(--debug-panel);
+}
+.debug-source-code { position: relative; }
+.debug-source-line-highlight {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+  border-inline-start: 2px solid #ff6b6b;
+  background: rgba(255, 107, 107, .18);
+}

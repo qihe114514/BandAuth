@@ -9,7 +9,7 @@ Aeris UI 是面向 Canopus 的 Rust 组件库。默认构建提供布局、字�
 
 | 组件 | 设备端入口 | 资源与使用方 |
 | --- | --- | --- |
-| 页面容器、标题栏、分页 | `page`、`header`、`page_indicator` | 标题栏位图与分页指示器，Timer 和 Gallery |
+| 页面容器、标题栏、分页与路由 | `page`、`header`、`page_indicator`、`router` | 标题栏位图与分页指示器，Gallery 提供路由示例 |
 | 胶囊按钮、卡片、开关、单选、步进器 | `page::button_in`、`cards`、`choice_list::ChoiceList` | 胶囊切片、卡片面与状态图，Timer 和 Gallery |
 | 复选框 | `checkbox::Checkbox` | 卡片式复选，支持未选、部分选中和已选，Gallery 提供示例 |
 | 菜单与弹窗 | `card_menu::CardMenu`、`dialog` | 菜单支持卡片定位；弹窗使用胶囊按钮 |
@@ -44,6 +44,14 @@ Gallery 使用同一套页面源码，分页和滚动容器取 `Viewport::bounds
 REDMI Watch 6 的 Figma apx 模式按每 apx 6.75 px 四舍五入，覆盖 0 至 16 apx 的全部整数和半档。正文为 4 apx（27 px），行高为 5 apx（34 px），大标题为 7 apx（47 px），行高为 8 apx（54 px）。Header 时钟固定为 26 px，边距为 20 px。`CardSpacing::for_viewport` 提供 `CardRadius`、`CardPaddingX`、`CardPaddingY` 和 `CardGap`，RW 的值依次是 36、22、20、12 px。RW 滚动列表左右留 6 px，卡片间距为 8 px。导航大标题与列表卡文字从距屏幕左侧 32 px 处起排。卡片最小高度为 120 px，多行文字可撑高卡片。
 
 资源位于 `assets/`，资源表在 `src/device/assets.rs` 和 `src/device/font_assets.rs`。字体及许可在 `fonts/`。
+
+## 页面路由
+
+每个固件页面在稳定存储中挂载一个 `device::router::Router<N>`，容量包含根页。应用将原生生命周期转给 `pause`、`resume` 和 `destroy`，并通过 `SystemRoutes` 接入已注册的 Canopus 页面。调用 `push(route, RouteMode::System)` 时，固件使用 `route.id` 打开原生页面。调用 `push(route, RouteMode::Custom(SwipeBack::Interactive))` 时，路由器在当前原生页面内挂载子页。将 `Interactive` 换成 `OnRelease` 可改为松手达标后播放返回动画。
+
+页面将正文挂到 `RouteLayers::body`，标题栏挂到 `header`，弹窗挂到 `overlay`。挂载回调可返回 `HeaderBar::route_title()`，让标题位移和淡化随正文同步。标题栏调用 `pop()`，它会先处理模态层，再返回本地上一页或交给固件。跳转在 LVGL 事件结束后执行，创建或系统回调失败可通过 `take_error()` 读取。
+
+小米手环的原生宿主可以通过 `router::firmware_back` 注册系统返回回调，并在确认完成阶段后调用前台路由器的 `system_back()`。返回 `true` 表示本地路由已接管这次返回，返回 `false` 时由固件继续处理。
 
 ## Box、Flex 与 Grid
 

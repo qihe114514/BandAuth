@@ -2,24 +2,28 @@
 
 use core::{
     ffi::c_void,
-    ptr::null_mut,
+    ptr::{addr_of, addr_of_mut, null_mut},
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
-use aeris_ui::device::{anim, assets, dialog, lv::Obj};
+use aeris_ui::device::{self, assets, lv::Obj, router::SystemRoutes};
 use canopus_abi::{AppEntryV1, ContextV1};
 use canopus_runtime::launcher;
 use canopus_target_private::{activity_finish, activity_navigate, firmware_page_descriptor};
 
-use crate::{app_assets, confirmation_demo, gallery, inputs, APP_NAME};
+use crate::{
+    app_assets, confirmation_demo,
+    navigation::{Pages, HOME, INPUTS, INPUTS_MODE},
+    APP_NAME,
+};
 
 const NAMES: [&[u8]; 2] = [b"aeris_gallery\0", b"aeris_gallery_inputs\0"];
-const HOME: usize = 0;
-const INPUTS: usize = 1;
 static APP_ID: AtomicU32 = AtomicU32::new(0);
 static READY: AtomicBool = AtomicBool::new(false);
 static mut PAGES: [firmware_page_descriptor; NAMES.len()] = unsafe { core::mem::zeroed() };
 static mut LIVE: [*mut firmware_page_descriptor; NAMES.len()] = [null_mut(); NAMES.len()];
+static mut ROUTERS: [Pages; NAMES.len()] = [const { Pages::new() }; NAMES.len()];
+static mut FOREGROUND: *mut firmware_page_descriptor = null_mut();
 
 pub fn app_id() -> u32 {
     APP_ID.load(Ordering::Acquire)
@@ -38,6 +42,8 @@ pub unsafe fn install_stage(ctx: *const ContextV1, stage: u32) -> Result<(), i32
                 (*page).on_resume = resume as *const () as Obj;
                 (*page).on_pause = pause as *const () as Obj;
                 (*page).on_ui_destroy = destroy as *const () as Obj;
+                #[cfg(feature = "target-xiaomi-band-10-pro-3-101-043")]
+                device::router::firmware_back::install(page, system_back);
                 page.cast()
             });
             let icon = if app_assets::ensure_icon() {
@@ -67,24 +73,50 @@ pub unsafe fn install_stage(ctx: *const ContextV1, stage: u32) -> Result<(), i32
 }
 
 pub extern "C" fn open_inputs(_event: Obj) {
-    if READY.load(Ordering::Acquire) {
-        unsafe { activity_navigate((app_id() << 16) | INPUTS as u32, 0, 0, 0) };
+    if let Some(router) = unsafe { foreground_router() } {
+        let _ = router.push(INPUTS, INPUTS_MODE);
     }
 }
 
-pub extern "C" fn close_gallery(_event: Obj) {
-    close(HOME);
-}
-
-pub extern "C" fn close_inputs(_event: Obj) {
-    close(INPUTS);
-}
-
-fn close(index: usize) {
-    let page = unsafe { (*core::ptr::addr_of!(LIVE))[index] };
-    if !page.is_null() {
-        unsafe { activity_finish(page) };
+pub extern "C" fn back(_event: Obj) {
+    if let Some(router) = unsafe { foreground_router() } {
+        let _ = router.pop();
     }
+}
+
+fn router(index: usize) -> *mut Pages {
+    unsafe { addr_of_mut!(ROUTERS).cast::<Pages>().add(index) }
+}
+
+unsafe fn foreground_router() -> Option<&'static mut Pages> {
+    let index = id(unsafe { FOREGROUND });
+    (index < NAMES.len()).then(|| unsafe { &mut *router(index) })
+}
+
+unsafe fn push_system(_: Obj, route: u16) -> i32 {
+    if !READY.load(Ordering::Acquire) || usize::from(route) >= NAMES.len() {
+        return -1;
+    }
+    unsafe { activity_navigate((app_id() << 16) | u32::from(route), 0, 0, 0) }
+}
+
+unsafe fn pop_system(context: Obj) -> i32 {
+    let index = context as usize;
+    let page = unsafe { (*addr_of!(LIVE))[index] };
+    if page.is_null() {
+        return -1;
+    }
+    unsafe { activity_finish(page) }
+}
+
+#[cfg(feature = "target-xiaomi-band-10-pro-3-101-043")]
+extern "C" fn system_back(page: *mut firmware_page_descriptor, payload: *const u8) -> i32 {
+    if page != unsafe { FOREGROUND }
+        || !unsafe { device::router::firmware_back::completed(payload) }
+    {
+        return 0;
+    }
+    unsafe { foreground_router() }.map_or(0, |router| i32::from(router.system_back()))
 }
 
 fn id(page: *mut firmware_page_descriptor) -> usize {
@@ -109,17 +141,34 @@ extern "C" fn create(page: *mut firmware_page_descriptor, root: Obj, _data: Obj)
         return -1;
     }
     assets::ensure_fonts();
-    let result = unsafe {
-        match index {
-            HOME if assets::ensure_files(confirmation_demo::ASSETS) => gallery::create(root),
-            INPUTS => inputs::create(root, close_inputs),
-            _ => -1,
-        }
+    let route = match index as u16 {
+        id if id == HOME.id && assets::ensure_files(confirmation_demo::ASSETS) => HOME,
+        id if id == INPUTS.id => INPUTS,
+        _ => return -1,
     };
-    if result == 0 {
-        unsafe { (*core::ptr::addr_of_mut!(LIVE))[index] = page };
+    let system = SystemRoutes {
+        context: index as Obj,
+        push: push_system,
+        pop: pop_system,
+    };
+    if unsafe {
+        Pages::mount(
+            router(index),
+            root,
+            device::display_profile().viewport,
+            route,
+            Some(system),
+        )
     }
-    result
+    .is_err()
+    {
+        return -1;
+    }
+    unsafe {
+        (*addr_of_mut!(LIVE))[index] = page;
+        FOREGROUND = page;
+    }
+    0
 }
 
 extern "C" fn resume(page: *mut firmware_page_descriptor) -> i32 {
@@ -127,19 +176,24 @@ extern "C" fn resume(page: *mut firmware_page_descriptor) -> i32 {
     if index >= NAMES.len() {
         return -1;
     }
-    unsafe { (*core::ptr::addr_of_mut!(LIVE))[index] = page };
+    unsafe {
+        (*addr_of_mut!(LIVE))[index] = page;
+        FOREGROUND = page;
+        (&mut *router(index)).resume();
+    }
     0
 }
 
 extern "C" fn pause(page: *mut firmware_page_descriptor) -> i32 {
-    unsafe { anim::settle() };
-    match id(page) {
-        HOME => {
-            dialog::hide_confirm();
-            gallery::pause();
+    let index = id(page);
+    if index >= NAMES.len() {
+        return -1;
+    }
+    unsafe {
+        if FOREGROUND == page {
+            FOREGROUND = null_mut();
         }
-        INPUTS => inputs::pause(),
-        _ => {}
+        (&mut *router(index)).pause();
     }
     0
 }
@@ -150,16 +204,11 @@ extern "C" fn destroy(page: *mut firmware_page_descriptor) -> i32 {
         return -1;
     }
     unsafe {
-        anim::stop();
-        (*core::ptr::addr_of_mut!(LIVE))[index] = null_mut();
-    }
-    match index {
-        HOME => {
-            dialog::stop();
-            gallery::destroy();
+        if FOREGROUND == page {
+            FOREGROUND = null_mut();
         }
-        INPUTS => inputs::destroy(),
-        _ => {}
+        (*addr_of_mut!(LIVE))[index] = null_mut();
+        (&mut *router(index)).destroy();
     }
     0
 }

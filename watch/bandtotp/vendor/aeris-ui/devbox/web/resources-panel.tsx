@@ -3,7 +3,6 @@ import { ArrowClockwiseIcon } from '@phosphor-icons/react/dist/csr/ArrowClockwis
 import { useEffect, useState } from 'react';
 import { DevToolsTabs } from './devtools-tabs';
 import type { DeviceProfile, PreviewNode, PreviewWindow } from './preview';
-import { ScrollPane } from './scroll-pane';
 import { Smooth } from './smooth';
 import { AssetBrowser } from './resources/asset-browser';
 import type { InputFile } from './resources/controls';
@@ -58,9 +57,6 @@ export function ResourcesPanel({ hidden, revision, device, scene, build, ready, 
     <ThemeTool active={!hidden && tool === '主题生成'} theme={catalog?.theme}
       baseline={runtime?.theme?.()} onSaved={(theme) => setCatalog((current) => current && { ...current, theme })} device={device}
       scene={scene} build={build} ready={ready} />
-    <ScrollPane className={'debug-panel-surface debug-resource-tool' + (tool !== '字形工具' ? ' debug-resource-inactive' : '')}
-      viewport={{ role: 'region', 'aria-label': '字形工具' }}>
-      <FontTool file={fontFile} onFile={setFontFile} />
-    </ScrollPane>
+    <FontTool active={!hidden && tool === '字形工具'} file={fontFile} onFile={setFontFile} />
   </section>;
 }

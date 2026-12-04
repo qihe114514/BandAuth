@@ -138,6 +138,7 @@ pub mod progress_bar;
 pub mod progress_ring;
 pub mod rolling_number;
 pub mod round_button;
+pub mod router;
 mod scroll_reveal;
 pub mod stepped_slider;
 pub mod text_block;

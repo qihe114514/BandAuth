@@ -4,10 +4,11 @@ use aeris_ui::{
     device::{
         assets,
         confirm_slider::{self, Slider, SliderDialog},
-        header::{HeaderBar, HeaderOptions, HeaderStyle},
+        header::{HeaderBar, HeaderOptions, HeaderStyle, RouteTitle},
         lv::{self, Font, Obj},
         numeric_wheel::{Column, NumericWheel, NumericWheelStyle},
         page as ui,
+        router::RouteLayers,
     },
     geometry::{DisplayProfile, Rect},
     header::HEADER_HEIGHT,
@@ -23,20 +24,15 @@ struct Inputs {
 
 static mut INPUTS: Option<Inputs> = None;
 
-pub unsafe fn create(parent: Obj, on_back: LvxEventCallback) -> i32 {
+pub unsafe fn create(layers: RouteLayers) -> Result<Option<RouteTitle>, i32> {
     let profile = aeris_ui::device::display_profile();
     let viewport = profile.viewport;
     let band = profile == DisplayProfile::BAND_11;
     let safe = viewport.content();
     unsafe {
-        let root = ui::screen_in(parent, viewport);
-        if root.is_null() {
-            return -1;
-        }
-        let content = ui::scroll_in(root, Rect::new(safe.x, safe.y + HEADER_HEIGHT, safe.w, safe.h - HEADER_HEIGHT));
+        let content = ui::scroll_in(layers.body, Rect::new(safe.x, safe.y + HEADER_HEIGHT, safe.w, safe.h - HEADER_HEIGHT));
         if content.is_null() {
-            lvx_object_delete(root);
-            return -1;
+            return Err(-1);
         }
         let columns = [
             Column {
@@ -62,12 +58,11 @@ pub unsafe fn create(parent: Obj, on_back: LvxEventCallback) -> i32 {
             0,
             wheel_event,
         ) else {
-            lvx_object_delete(root);
-            return -1;
+            return Err(-1);
         };
         let feedback = if band {
             lv::label(
-                root,
+                layers.body,
                 b"\0",
                 safe.x,
                 safe.y + 48,
@@ -104,21 +99,26 @@ pub unsafe fn create(parent: Obj, on_back: LvxEventCallback) -> i32 {
         } else {
             let area = Rect::new(0, (safe.h - HEADER_HEIGHT - 92).max(252), safe.w, 88);
             let Some(slider) = build_slider(content, area) else {
-                lvx_object_delete(root);
-                return -1;
+                return Err(-1);
             };
             Some(slider)
         };
-        if HeaderBar::new_in(root, safe, "Input Controls", None, HeaderOptions {
-            style: HeaderStyle::Right, on_left: Some(on_back), ..Default::default()
-        }).is_none() {
-            lvx_object_delete(root);
-            return -1;
-        }
+        let Some(header) = HeaderBar::new_in(
+            layers.header,
+            safe,
+            "Input Controls",
+            None,
+            HeaderOptions {
+                style: HeaderStyle::Right,
+                on_left: Some(crate::native_app::back),
+                ..Default::default()
+            },
+        ) else {
+            return Err(-1);
+        };
         let slider_dialog = if band {
-            let Some(dialog) = SliderDialog::new(root, slider_event) else {
-                lvx_object_delete(root);
-                return -1;
+            let Some(dialog) = SliderDialog::new_in_layer(layers.root, layers.overlay, slider_event) else {
+                return Err(-1);
             };
             Some(dialog)
         } else {
@@ -130,8 +130,8 @@ pub unsafe fn create(parent: Obj, on_back: LvxEventCallback) -> i32 {
             slider_dialog,
             feedback,
         });
+        Ok(header.route_title())
     }
-    0
 }
 
 unsafe fn build_slider(parent: Obj, area: Rect) -> Option<Slider> {

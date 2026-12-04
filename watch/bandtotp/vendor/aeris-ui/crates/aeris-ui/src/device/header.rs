@@ -7,6 +7,7 @@ use crate::{
         ShrinkingTitleLayout, TextAlign, BUTTON_SIZE, HEADER_HEIGHT, ICON_SIZE,
         LARGE_TITLE_SCROLL_PX,
     },
+    route_motion::{header_ease, opacity, title_offsets, FULL, HEADER_TRANSITION_MS, TITLE_TRAVEL},
     theme::Color,
     Apx,
 };
@@ -20,10 +21,7 @@ use super::{
 
 const NULL: Obj = core::ptr::null_mut();
 const FRAME_MS: u32 = 16;
-const TRANSITION_MS: u32 = 360;
-const FULL: i32 = 1000;
 const RIGHT_INSET: i32 = 10;
-const TITLE_TRAVEL: i32 = 24;
 const SMALL_TITLE_RISE_PX: u32 = 8;
 const REDMI_BUTTON_SIZE: i32 = 76;
 const REDMI_CLOCK_HEIGHT: i32 = 32;
@@ -50,8 +48,22 @@ pub struct HeaderBar {
     root: Obj,
     height: i32,
     small_title: Obj,
+    title_x: i32,
     large_title: Option<LargeTitle>,
     shrinking_title: Option<ShrinkingTitleLayout>,
+}
+
+/// The fixed portion of a header title, driven by a route transition.
+#[derive(Clone, Copy)]
+pub struct RouteTitle {
+    object: Obj,
+    base_x: i32,
+}
+
+impl RouteTitle {
+    pub(super) fn translate(self, offset: i32) {
+        lv::style(self.object, lv::TRANSLATE_X, (self.base_x + offset) as u32);
+    }
 }
 
 struct LargeTitle {
@@ -405,6 +417,7 @@ impl HeaderBar {
                 root,
                 height: HEADER_HEIGHT,
                 small_title,
+                title_x: 0,
                 large_title,
                 shrinking_title: None,
             };
@@ -465,7 +478,7 @@ impl HeaderBar {
         let bar_y = if bottom { bounds.h - height } else { 0 };
         let size = REDMI_BUTTON_SIZE;
         let button_y = if bottom { height - inset - size } else { inset };
-        let small_title = unsafe {
+        let (small_title, title_x) = unsafe {
             lvx_object_align(root, 1, 0, bar_y);
             lv::inspect_name(root, c"AerisUI.HeaderBar");
             redmi_shade(root, bounds.w, height, bottom, clock_only);
@@ -508,7 +521,7 @@ impl HeaderBar {
                 return None;
             }
             if clock_only {
-                NULL
+                (NULL, 0)
             } else {
                 let area = Rect::new(text_area.x, text_area.bottom(), text_area.w, 32);
                 let label =
@@ -530,7 +543,10 @@ impl HeaderBar {
                 lv::style(label, 94, align);
                 lv::inspect_name(label, c"AerisUI.HeaderTitle");
                 lvx_label_set_long_mode(label, 1);
-                label
+                let title_x = lv::text_translation_x(
+                    area.w, align, Font::Small24, viewport.apx(Apx::new(4)),
+                );
+                (label, title_x)
             }
         };
         let large_title = if let Some(scroll) = scrolling_title {
@@ -548,6 +564,7 @@ impl HeaderBar {
             root,
             height,
             small_title,
+            title_x,
             large_title,
             shrinking_title: None,
         };
@@ -599,6 +616,7 @@ impl HeaderBar {
                 .then(|| ShrinkingTitleLayout::new(viewport));
         let root = unsafe { font::clip(parent, bounds.w, height, 0) }?;
         let bottom = edge.is_some_and(|(position, ..)| position == round_button::Position::Bottom);
+        let mut title_x = 0;
         let title_label = unsafe {
             lvx_object_align(root, 1, 0, if bottom { bounds.h - height } else { 0 });
             lv::inspect_name(root, c"AerisUI.HeaderBar");
@@ -707,6 +725,9 @@ impl HeaderBar {
                             Font::Small24,
                             Apx::from_halves(9),
                         );
+                        title_x = lv::text_translation_x(
+                            area.w, 2, Font::Small24, viewport.apx(Apx::from_halves(9)),
+                        );
                         if !label.is_null() {
                             lv::inspect_name(label, c"AerisUI.HeaderTitle");
                             lvx_label_set_long_mode(label, 1);
@@ -722,11 +743,20 @@ impl HeaderBar {
             root,
             height,
             small_title: title_label,
+            title_x,
             large_title: None,
             shrinking_title: shrinking,
         };
         header.update_scroll(scroll.map_or(0, |scroll| unsafe { lvx_object_scroll_y(scroll) }));
         Some(header)
+    }
+
+    /// Registers the title with the router while retaining this header for scrolling.
+    pub fn route_title(&self) -> Option<RouteTitle> {
+        (!self.small_title.is_null()).then_some(RouteTitle {
+            object: self.small_title,
+            base_x: self.title_x,
+        })
     }
 
     pub fn root(&self) -> Obj {
@@ -1375,11 +1405,10 @@ impl Header {
 
     fn advance(&mut self) {
         let elapsed = anim::now_ms().wrapping_sub(self.started);
-        if elapsed >= TRANSITION_MS {
+        if elapsed >= HEADER_TRANSITION_MS {
             self.finish();
         } else {
-            let remaining = FULL - (elapsed * FULL as u32 / TRANSITION_MS) as i32;
-            let p = FULL - remaining * remaining / FULL;
+            let p = header_ease(elapsed, HEADER_TRANSITION_MS);
             self.progress = self.from + (self.to - self.from) * p / FULL;
             self.paint(false);
         }
@@ -1407,16 +1436,17 @@ impl Header {
         } else {
             TITLE_TRAVEL
         };
+        let [primary_x, secondary_x] = title_offsets(p, travel);
         let fade = [primary, p, FULL - add, add, primary, p, add];
         let frame = PaintedFrame {
             offsets: [
                 self.clock_center_x
                     + (self.clock_edge_x - self.clock_center_x) * (FULL - add) / FULL,
-                travel * p / FULL,
-                -travel * primary / FULL,
+                primary_x,
+                secondary_x,
                 TITLE_TRAVEL * (FULL - add) / FULL,
             ],
-            opacity: fade.map(|amount| (255 * amount / FULL) as u8),
+            opacity: fade.map(opacity),
             visible: fade.map(|amount| amount != 0),
             clickable: [primary, p, add].map(|amount| settled && amount == FULL),
         };

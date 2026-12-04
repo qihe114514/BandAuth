@@ -244,7 +244,7 @@ fn prepare_runtime(source: &Path, runtime: &Path) -> io::Result<()> {
     for name in RUNTIME_FILES {
         copy_file(&source.join(name), &runtime.join(name))?;
     }
-    for name in ["pnpm-workspace.yaml", "agent.mjs", "agent-mcp.mjs"] {
+    for name in ["pnpm-workspace.yaml", "agent.mjs", "agent-mcp.mjs", "diagnostics.mjs"] {
         let from = source.join(name);
         let to = runtime.join(name);
         if from.is_file() {

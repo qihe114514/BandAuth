@@ -5,16 +5,17 @@ import { FolderIcon } from '@phosphor-icons/react/dist/csr/Folder';
 import { FolderOpenIcon } from '@phosphor-icons/react/dist/csr/FolderOpen';
 import { SidebarSimpleIcon } from '@phosphor-icons/react/dist/csr/SidebarSimple';
 import { XIcon } from '@phosphor-icons/react/dist/csr/X';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Smooth } from './smooth';
 import { ScrollPane } from './scroll-pane';
+import { type SourceRoot, type SourceTarget } from './diagnostics';
 import './sources.css';
 
 type Entry = { name: string; directory: boolean };
 type Directory = { entries: Entry[]; initial?: string };
 type Source = { name: string; text: string };
-type FileTab = { path: string; scrollLeft: number; scrollTop: number };
-type Listing = (Directory | { error: string }) & { scene: string };
+type FileTab = { root: string; path: string; scrollLeft: number; scrollTop: number };
+type Listing = (Directory | { error: string }) & { scene: string; root: string };
 
 async function request<T>(params: Record<string, string>, signal: AbortSignal): Promise<T> {
   const result = await fetch('/devbox-source?' + new URLSearchParams(params), { signal, cache: 'no-store' });
@@ -24,20 +25,21 @@ async function request<T>(params: Record<string, string>, signal: AbortSignal): 
   return result.json();
 }
 
-function useDirectory(directory: string, scene: string, revision: number, enabled = true) {
+function useDirectory(root: string, directory: string, scene: string, revision: number, enabled = true) {
   const [listing, setListing] = useState<Listing>();
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    void request<Directory>({ directory, scene }, controller.signal)
-      .then((data) => { if (!controller.signal.aborted) setListing({ ...data, scene }); })
-      .catch((error: Error) => { if (!controller.signal.aborted) setListing({ error: error.message, scene }); });
+    void request<Directory>({ root, directory, scene }, controller.signal)
+      .then((data) => { if (!controller.signal.aborted) setListing({ ...data, scene, root }); })
+      .catch((error: Error) => { if (!controller.signal.aborted) setListing({ error: error.message, scene, root }); });
     return () => controller.abort();
-  }, [directory, scene, revision, enabled]);
-  return listing;
+  }, [root, directory, scene, revision, enabled]);
+  return listing?.root === root ? listing : undefined;
 }
 
 type TreeProps = {
+  root: string;
   scene: string;
   revision: number;
   active?: string;
@@ -78,13 +80,17 @@ function Folder({ path, name, depth, ...tree }: TreeProps & { path: string; name
 }
 
 function FolderContents({ path, depth, ...tree }: TreeProps & { path: string; depth: number }) {
-  const listing = useDirectory(path, tree.scene, tree.revision);
+  const listing = useDirectory(tree.root, path, tree.scene, tree.revision);
   return <DirectoryRows {...tree} listing={listing} path={path} depth={depth} />;
 }
 
-function SourceCode({ source, tab }: { source: Source; tab: FileTab }) {
+function SourceCode({ source, tab, reveal, onReveal }: {
+  source: Source; tab: FileTab; reveal?: SourceTarget; onReveal: (target: SourceTarget) => void;
+}) {
   const [markup, setMarkup] = useState<string>();
   const view = useRef<HTMLDivElement>(null);
+  const code = useRef<HTMLPreElement>(null);
+  const [line, setLine] = useState<{ line: number; top: number; height: number }>();
   const lines = source.text.split('\n').length;
   useEffect(() => {
     let current = true;
@@ -97,78 +103,124 @@ function SourceCode({ source, tab }: { source: Source; tab: FileTab }) {
   useEffect(() => {
     if (view.current) view.current.scrollTo(tab.scrollLeft, tab.scrollTop);
   }, [tab]);
+  useLayoutEffect(() => {
+    if (!reveal || !view.current || !code.current) return;
+    const viewport = view.current;
+    if (reveal.line && reveal.line <= lines) {
+      const style = getComputedStyle(code.current);
+      const height = Number.parseFloat(style.lineHeight);
+      const top = (reveal.line - 1) * height + Number.parseFloat(style.paddingTop);
+      setLine({ line: reveal.line, top, height });
+      viewport.scrollTo(0, code.current.offsetTop + top - viewport.clientHeight / 3);
+    } else setLine(undefined);
+    viewport.focus({ preventScroll: true });
+    onReveal(reveal);
+  }, [reveal, lines, onReveal]);
   return <ScrollPane className="debug-source-scroll" orientation="both"
-    viewport={{ ref: view, role: 'region', 'aria-label': source.name, onScroll: (event) => {
+    viewport={{ ref: view, role: 'region', tabIndex: 0, 'aria-label': source.name, onScroll: (event) => {
       tab.scrollLeft = event.currentTarget.scrollLeft;
       tab.scrollTop = event.currentTarget.scrollTop;
     } }}>
     <div className="debug-source-code">
       <pre className="debug-source-lines" aria-hidden="true">{Array.from({ length: lines }, (_, index) => index + 1).join('\n')}</pre>
-      <pre><code>{markup === undefined ? source.text : <span dangerouslySetInnerHTML={{ __html: markup }} />}{'\n'}</code></pre>
+      {line && line.line <= lines && <div className="debug-source-line-highlight" aria-hidden="true"
+        data-line={line.line} style={{ top: line.top, height: line.height }} />}
+      <pre ref={code}><code>{markup === undefined ? source.text : <span dangerouslySetInnerHTML={{ __html: markup }} />}{'\n'}</code></pre>
     </div>
   </ScrollPane>;
 }
 
-export function Sources({ title, scene, revision, hidden }: { title: string; scene: string; revision: number; hidden: boolean }) {
-  const root = useDirectory('', scene, revision, !hidden);
+const tabKey = (root: string, path: string) => JSON.stringify([root, path]);
+
+export function Sources({ title, scene, revision, hidden, roots, target, onTargetConsumed }: {
+  title: string; scene: string; revision: number; hidden: boolean; roots: SourceRoot[];
+  target?: SourceTarget; onTargetConsumed: (target: SourceTarget) => void;
+}) {
+  const [selectedRoot, setSelectedRoot] = useState('app');
+  const rootId = roots.some(({ id }) => id === selectedRoot) ? selectedRoot : 'app';
+  const root = useDirectory(rootId, '', scene, revision, !hidden);
   const [tabs, setTabs] = useState<FileTab[]>([]);
   const [active, setActive] = useState<string>();
   const [treeVisible, setTreeVisible] = useState(true);
-  const [document, setDocument] = useState<{ path: string; source?: Source; error?: string }>();
+  const [document, setDocument] = useState<{ key: string; revision: number; source?: Source; error?: string }>();
+  const [notice, setNotice] = useState('');
   const previousScene = useRef<string>(undefined);
   const activeTab = useRef<HTMLDivElement>(null);
-  const tab = tabs.find(({ path }) => path === active);
+  const tab = tabs.find(({ path, root }) => tabKey(root, path) === active);
   const initial = root && !('error' in root) ? root.initial : undefined;
 
-  useEffect(() => {
-    if (hidden || !root || 'error' in root || root.scene !== scene || previousScene.current === scene) return;
-    previousScene.current = scene;
-    if (initial) {
-      setTabs((current) => current.some(({ path }) => path === initial) ? current : [...current, { path: initial, scrollLeft: 0, scrollTop: 0 }]);
-      setActive(initial);
-    }
-  }, [hidden, root, initial, scene]);
+  function open(root: string, path: string) {
+    const key = tabKey(root, path);
+    setTabs((current) => current.some((item) => tabKey(item.root, item.path) === key)
+      ? current : [...current, { root, path, scrollLeft: 0, scrollTop: 0 }]);
+    setSelectedRoot(root);
+    setActive(key);
+  }
 
   useEffect(() => {
-    if (hidden || !active) return;
+    if (hidden || !target) return;
+    previousScene.current = scene;
+    setNotice('');
+    open(target.root, target.file);
+  }, [hidden, target, scene]);
+
+  useEffect(() => {
+    if (target || hidden || rootId !== 'app' || !root || 'error' in root || root.scene !== scene || previousScene.current === scene) return;
+    previousScene.current = scene;
+    if (initial) open('app', initial);
+  }, [hidden, root, rootId, initial, scene, target]);
+
+  useEffect(() => {
+    if (hidden || !tab) return;
+    const key = tabKey(tab.root, tab.path);
     const controller = new AbortController();
-    void request<Source>({ file: active }, controller.signal)
-      .then((source) => { if (!controller.signal.aborted) setDocument({ path: active, source }); })
-      .catch((error: Error) => { if (!controller.signal.aborted) setDocument({ path: active, error: error.message }); });
+    void request<Source>({ root: tab.root, file: tab.path }, controller.signal)
+      .then((source) => { if (!controller.signal.aborted) setDocument({ key, revision, source }); })
+      .catch((error: Error) => { if (!controller.signal.aborted) setDocument({ key, revision, error: error.message }); });
     return () => controller.abort();
-  }, [active, hidden, revision]);
+  }, [tab, hidden, revision]);
 
   useEffect(() => {
     if (!hidden) activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [active, hidden]);
 
-  function open(path: string) {
-    setTabs((current) => current.some((item) => item.path === path) ? current : [...current, { path, scrollLeft: 0, scrollTop: 0 }]);
-    setActive(path);
+  function close(key: string) {
+    const index = tabs.findIndex((item) => tabKey(item.root, item.path) === key);
+    setTabs((current) => current.filter((_, i) => i !== index));
+    if (active !== key) return;
+    const neighbor = tabs[index + 1] ?? tabs[index - 1];
+    setActive(neighbor ? tabKey(neighbor.root, neighbor.path) : undefined);
+    if (neighbor) setSelectedRoot(neighbor.root);
   }
 
-  function close(path: string) {
-    const index = tabs.findIndex((item) => item.path === path);
-    setTabs((current) => current.filter((item) => item.path !== path));
-    if (active === path) setActive((tabs[index + 1] ?? tabs[index - 1])?.path);
-  }
-
-  const shown = document?.path === active ? document : undefined;
+  const shown = document?.key === active && document?.revision === revision ? document : undefined;
+  const reveal = target && tabKey(target.root, target.file) === active ? target : undefined;
+  useEffect(() => {
+    if (!hidden && reveal && shown?.error) {
+      activeTab.current?.querySelector('button')?.focus();
+      onTargetConsumed(reveal);
+    }
+  }, [hidden, reveal, shown?.error, onTargetConsumed]);
   return <section className="debug-sources" aria-label="项目源代码" hidden={hidden} data-tree={treeVisible}>
     <Smooth radius={8}><div className="debug-panel-toolbar debug-source-toolbar">
       <Smooth radius={6}><Button isIconOnly variant="ghost" className="debug-icon" aria-label={treeVisible ? '隐藏文件树' : '显示文件树'}
         aria-pressed={treeVisible} onPress={() => setTreeVisible(!treeVisible)}><SidebarSimpleIcon size={16} aria-hidden="true" /></Button></Smooth>
+      {roots.length > 1 && <select aria-label="源码根目录" value={rootId}
+        onChange={(event) => setSelectedRoot(event.currentTarget.value)}>
+        {roots.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+      </select>}
       {tabs.length > 0 && <span className="debug-panel-divider" aria-hidden="true" />}
       <ScrollPane className="debug-source-tab-scroll" contentClassName="debug-source-tabs" orientation="horizontal"
         showBars={false} viewport={{ role: 'group', 'aria-label': '已打开的文件' }}>
-        {tabs.map(({ path }) => {
+        {tabs.map(({ root, path }) => {
           const name = path.split('/').at(-1);
-          const selected = path === active;
-          return <Smooth radius="capsule" key={path}><div className="debug-source-tab" title={path} data-active={selected} ref={selected ? activeTab : undefined}>
-            <Smooth radius="capsule"><Button variant="ghost" className="debug-pill" data-path={path} aria-pressed={selected} onPress={() => setActive(path)}>
+          const key = tabKey(root, path);
+          const selected = key === active;
+          return <Smooth radius="capsule" key={key}><div className="debug-source-tab" title={path} data-active={selected} ref={selected ? activeTab : undefined}>
+            <Smooth radius="capsule"><Button variant="ghost" className="debug-pill" data-path={path} aria-pressed={selected} onPress={() => { setSelectedRoot(root); setActive(key); setNotice(''); }}>
               <span>{name}</span>
             </Button></Smooth>
-            <Smooth radius="capsule"><Button isIconOnly variant="ghost" className="debug-source-close" aria-label={`关闭 ${name}`} onPress={() => close(path)}>
+            <Smooth radius="capsule"><Button isIconOnly variant="ghost" className="debug-source-close" aria-label={`关闭 ${name}`} onPress={() => close(key)}>
               <XIcon size={12} weight="bold" aria-hidden="true" />
             </Button></Smooth>
           </div></Smooth>;
@@ -178,14 +230,22 @@ export function Sources({ title, scene, revision, hidden }: { title: string; sce
     {treeVisible && !hidden && <ScrollPane className="debug-panel-surface" contentClassName="debug-source-tree"
       viewport={{ role: 'navigation', 'aria-label': '项目文件' }}>
       <div className="debug-source-project" title={title}>{title}</div>
-      <DirectoryRows listing={root} path="" depth={0} scene={scene} revision={revision} active={active} open={open} />
+      <DirectoryRows listing={root} path="" depth={0} root={rootId} scene={scene} revision={revision} active={tab?.root === rootId ? tab.path : undefined}
+        open={(path) => { setNotice(''); open(rootId, path); }} />
     </ScrollPane>}
     <Smooth radius={8}><div className="debug-panel-surface debug-source-view">
-      {tab && shown?.source ? <SourceCode key={tab.path} source={shown.source} tab={tab} /> :
+      {tab && shown?.source ? <SourceCode key={active} source={shown.source} tab={tab} reveal={hidden ? undefined : reveal}
+        onReveal={(target) => {
+          if (target.line && target.line > shown.source!.text.split('\n').length) setNotice('目标行已不在当前文件中。');
+          onTargetConsumed(target);
+        }} /> :
         <p className="debug-source-message" role={shown?.error ? 'alert' : 'status'}>
           {shown?.error ?? (tab ? '正在读取源代码…' : '从文件树选择文件')}
         </p>}
-      {tab && <div className="debug-source-footer" title={tab.path}>{tab.path}</div>}
+      {tab && <div className="debug-source-footer" title={tab.path}>
+        {roots.find(({ id }) => id === tab.root)?.label} / {tab.path}
+        {notice && <span role="status"> · {notice}</span>}
+      </div>}
     </div></Smooth>
   </section>;
 }

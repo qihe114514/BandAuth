@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -25,23 +25,28 @@ async function until(check, timeout = 20_000) {
   assert.fail('Timed out waiting for the preview or build');
 }
 
+async function prepareGallery(directory) {
+  for (const name of ['src', 'assets', 'fonts', 'Canopus.toml', 'build.rs', 'Cargo.lock']) {
+    await cp(join(gallery, name), join(directory, name), { recursive: true });
+  }
+  const manifest = (await readFile(join(gallery, 'Cargo.toml'), 'utf8'))
+    .replace('"../../crates/aeris-ui"', JSON.stringify(library));
+  const template = await readFile(join(gallery, 'aeris.config.toml'), 'utf8');
+  const config = join(directory, 'aeris.config.toml');
+  function configure(accent = '#0091FF', enabled = 'true') {
+    return writeFile(config, template.replace('#0091FF', accent).replace('hot_reload = true', 'hot_reload = ' + enabled)
+      .replace('agent_cli = false', 'agent_cli = true').replace('mcp = false', 'mcp = true'));
+  }
+  await writeFile(join(directory, 'Cargo.toml'), manifest);
+  return { config, configure };
+}
+
 test('Workbench keeps both devices live during reload, rebuild and recovery', { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'aeris-reload-test-'));
   let server, browser, exited;
   const logs = [];
   try {
-    for (const name of ['src', 'assets', 'fonts', 'Canopus.toml', 'build.rs', 'Cargo.lock']) {
-      await cp(join(gallery, name), join(directory, name), { recursive: true });
-    }
-    const manifest = (await readFile(join(gallery, 'Cargo.toml'), 'utf8'))
-      .replace('"../../crates/aeris-ui"', JSON.stringify(library));
-    const template = await readFile(join(gallery, 'aeris.config.toml'), 'utf8');
-    const config = join(directory, 'aeris.config.toml');
-    function configure(accent = '#0091FF', enabled = 'true') {
-      return writeFile(config, template.replace('#0091FF', accent).replace('hot_reload = true', 'hot_reload = ' + enabled)
-        .replace('agent_cli = false', 'agent_cli = true').replace('mcp = false', 'mcp = true'));
-    }
-    await writeFile(join(directory, 'Cargo.toml'), manifest);
+    const { config, configure } = await prepareGallery(directory);
     await configure();
     function startServer() {
       server = spawn(process.execPath, [cli, config], {
@@ -336,8 +341,11 @@ test('Workbench keeps both devices live during reload, rebuild and recovery', { 
     assert.equal((await first.locator('canvas').boundingBox()).width, 168);
     const entry = await node(first, 'Input Controls');
     await page.mouse.click(...await point(first, entry.x + entry.width / 2, entry.y + entry.height / 2));
-    await first.waitForFunction(() => window.aerisDebugger.snapshot().nodes.some((item) =>
-      !item.hidden && item.component === 'AerisUI.NumericWheel'));
+    await first.waitForFunction(() => {
+      const nodes = window.aerisDebugger.snapshot().nodes;
+      return nodes.some((item) => !item.hidden && item.component === 'AerisUI.NumericWheel')
+        && !nodes.some((item) => !item.hidden && item.component === 'AerisUI.RouteShield');
+    });
     const wheel = await node(first, '', 'AerisUI.NumericWheelColumn');
     await page.mouse.move(...await point(first, wheel.x + wheel.width / 2, wheel.y + wheel.height / 2));
     await page.mouse.wheel(0, 100);
@@ -428,6 +436,11 @@ test('Workbench keeps both devices live during reload, rebuild and recovery', { 
     const lastGood = await project(), oldSource = await source(devices[0]);
     await configure('#CC55AA', '"invalid"');
     await page.getByText('由于构建失败，当前预览未刷新').waitFor();
+    const issueDialog = page.locator('.debug-issue-dialog');
+    await issueDialog.waitFor();
+    assert.match(await issueDialog.innerText(), /项目配置/);
+    await page.keyboard.press('Escape');
+    await issueDialog.waitFor({ state: 'hidden' });
     assert.equal(await source(devices[0]), oldSource);
     const failCandidate = (route) => new URL(route.request().url()).searchParams.has('staged')
       ? route.fulfill({ contentType: 'text/html', body: '<canvas id="gallery"></canvas><script>window.aerisReload={restore(){throw new Error("新版应用启动失败")}};</script>' })
@@ -531,6 +544,299 @@ test('Workbench keeps both devices live during reload, rebuild and recovery', { 
       await until(() => switchFor(label).isEnabled());
       assert.equal(await switchFor(label).getAttribute('aria-checked'), expected);
     }
+  } catch (error) {
+    error.message += '\n' + logs.join('').slice(-2500);
+    throw error;
+  } finally {
+    await browser?.close();
+    if (server) {
+      server.kill('SIGTERM');
+      await exited;
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('Workbench diagnoses builds and runtime errors and reconnects', { timeout: 180_000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'aeris-diagnostics-test-'));
+  let server, browser, exited;
+  const logs = [];
+  try {
+    const { config, configure } = await prepareGallery(directory);
+    await configure('#0091FF', 'false');
+    function startServer(port = 0) {
+      server = spawn(process.execPath, [cli, config], {
+        env: { ...process.env, AERIS_DEVBOX_PORT: String(port), NO_COLOR: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      exited = once(server, 'exit');
+      server.stderr.on('data', (chunk) => logs.push(String(chunk)));
+      return Promise.race([
+        (async () => {
+          for await (const line of createInterface({ input: server.stdout })) {
+            const address = line.match(/http:\/\/127\.0\.0\.1:\d+/);
+            if (address) return address[0];
+          }
+          assert.fail('Workbench did not publish its address');
+        })(),
+        exited.then(() => assert.fail('Workbench exited during startup')),
+      ]);
+    }
+    const origin = await startServer();
+    const project = () => fetch(origin + '/devbox-project.json').then((response) => response.json());
+    const buildAfter = (build) => until(async () => {
+      const next = await project();
+      return next.status === 'ready' && next.publishedBuildId > build && next;
+    }, 60_000);
+    await buildAfter(0);
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, permissions: ['clipboard-read', 'clipboard-write'] });
+    page.setDefaultTimeout(10_000);
+    await page.route('https://cdn.cnbj1.fds.api.mi-img.com/**', (route) => route.abort());
+    await page.goto(origin);
+
+    const iframe = (device, workbench = page) => workbench.locator('iframe:not([data-staging])[src*="device=' + device + '"]');
+    async function frame(device, workbench = page) {
+      const element = await iframe(device, workbench).elementHandle();
+      const result = await element.contentFrame();
+      await result.waitForFunction(() => window.aerisDebugger?.snapshot(), undefined, { timeout: 30_000 });
+      return result;
+    }
+    const source = (device) => iframe(device).getAttribute('src');
+    const toolbar = (name) => page.locator('.debug-toolbar').getByRole('button', { name, exact: true });
+    await frame(devices[0]);
+    await frame(devices[1]);
+    const issueDialog = page.locator('.debug-issue-dialog');
+    const inspector = page.locator('.debug-inspector');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const rust = join(directory, 'src/browser.rs');
+    const originalRust = await readFile(rust, 'utf8');
+    const beforeDiagnostics = await project();
+    await writeFile(rust, originalRust + '\nconst DEVBOX_FIRST: u8 = "first";\n'
+      + 'fn DEVBOX_SECOND() {\n    use aeris_ui::device::page as devbox_buttons;\n'
+      + '    unsafe { devbox_buttons::button_with_options(); }\n}\n');
+    await issueDialog.waitFor();
+    await issueDialog.getByRole('tab', { name: '错误 2' }).waitFor();
+    const failedBuild = await project();
+    const { canopus, aerisUi } = failedBuild.diagnosticProject;
+    assert.match(canopus, /^\d+\.\d+\.\d+/);
+    assert.match(aerisUi, /^\d+\.\d+\.\d+/);
+    const projectHeader = issueDialog.locator('.debug-issue-project');
+    await projectHeader.getByText(beforeDiagnostics.title, { exact: true }).waitFor();
+    await projectHeader.getByText(`Canopus SDK ${canopus}`, { exact: true }).waitFor();
+    await projectHeader.getByText(`Aeris UI ${aerisUi}`, { exact: true }).waitFor();
+    const buildErrors = failedBuild.diagnostics.errors;
+    assert.deepEqual(buildErrors.map(({ location }) => [location.root, location.file]),
+      [['app', 'src/browser.rs'], ['app', 'src/browser.rs']]);
+    const activeFace = issueDialog.locator('.debug-issue-face:not([inert])');
+    await activeFace.locator('.debug-issue-file').getByText(/src\/browser.rs:\d+:\d+/).waitFor();
+    const detailsScroll = activeFace.getByRole('region', { name: '诊断详情' });
+    assert.equal(await detailsScroll.locator('.cl-scroll-edge[data-edge="block-end"] .cl-scroll-edge-layer').count(), 3);
+    assert.equal(await detailsScroll.locator('.debug-issue-scroll-body').evaluate((element) =>
+      getComputedStyle(element).padding), '0px 12px 22px');
+    const repair = activeFace.getByRole('region', { name: '可能的修复方式' });
+    await repair.getByText(/预期类型和实际类型/).waitFor();
+    assert.equal(await repair.getByText('相关 AerisUI 组件或 API').count(), 0);
+    const frameRows = activeFace.locator('.debug-issue-frame > div');
+    assert.equal(await frameRows.count(), 9);
+    const highlight = frameRows.filter({ has: page.locator('.debug-issue-caret') });
+    assert.equal(await highlight.count(), 1);
+    assert.equal(await highlight.evaluate((element) => getComputedStyle(element).opacity), '1');
+    assert.equal(await frameRows.first().evaluate((element) => getComputedStyle(element).opacity), '0.4');
+    assert.equal(await issueDialog.evaluate((dialog) => document.activeElement.tagName), 'H2');
+    assert.equal(await issueDialog.evaluate((dialog) => getComputedStyle(dialog).transitionDuration), '0s');
+    const zoom = page.locator('.debug-toolbar .debug-zoom-trigger');
+    const zoomBefore = await zoom.textContent();
+    await page.keyboard.press('Control+Equal');
+    assert.equal(await zoom.textContent(), zoomBefore);
+    await issueDialog.getByRole('button', { name: '下一条诊断' }).click();
+    await issueDialog.getByText('2/2', { exact: true }).waitFor();
+    await repair.getByText('aeris_ui::device::page::button_with_options', { exact: true }).waitFor();
+    await repair.getByText(/填写占位内容后替换为/).waitFor();
+    assert(await activeFace.evaluate((face) => {
+      const file = face.querySelector('.debug-issue-file');
+      const note = face.querySelector('.debug-issue-note');
+      const heading = face.querySelector('.debug-issue-repair h3');
+      const contentLeft = (element) => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft);
+      return [note, heading].every((element) => element && Math.abs(contentLeft(element) - contentLeft(file)) < 1);
+    }));
+    await issueDialog.getByRole('button', { name: '复制错误', exact: true }).click();
+    await until(async () => (await page.evaluate(() => navigator.clipboard.readText())).includes('DEVBOX_SECOND'));
+    await issueDialog.getByRole('button', { name: '复制提示词', exact: true }).click();
+    await until(async () => (await page.evaluate(() => navigator.clipboard.readText())).includes('DEVBOX_FIRST'));
+    const card = issueDialog.locator('.debug-issue-card');
+    assert.equal(await card.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return Math.round(rect.left + rect.width / 2);
+    }), 720);
+    assert.deepEqual(await issueDialog.evaluate((element) => {
+      const backdrop = getComputedStyle(element, '::backdrop');
+      return [backdrop.backgroundColor, backdrop.backdropFilter];
+    }), ['rgba(0, 0, 0, 0.72)', 'blur(8px)']);
+    assert.equal(await card.locator('.debug-glass-material').count(), 0);
+    assert.match(await activeFace.locator('h2').evaluate((element) => getComputedStyle(element).fontFamily), /Linoval Sans/);
+    const codeFont = await activeFace.locator('.debug-issue-frame code').first().evaluate((element) => getComputedStyle(element).fontFamily);
+    assert.match(codeFont, /monospace/);
+    assert.doesNotMatch(codeFont, /Linoval Sans/);
+    assert(await issueDialog.getByRole('button', { name: '关闭诊断' }).evaluate((button) => {
+      const frame = button.parentElement.getBoundingClientRect(), rect = button.getBoundingClientRect();
+      const isMac = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2;
+      return (rect.left + rect.width / 2 < frame.left + frame.width / 2) === isMac;
+    }));
+    const actions = issueDialog.locator('.debug-issue-actions');
+    assert.deepEqual(await actions.getByRole('button').allTextContents(), ['复制错误', '复制提示词', '在源代码中查看']);
+    assert(await actions.evaluate((element) => {
+      const deck = element.parentElement.querySelector('.debug-issue-deck');
+      return element.getBoundingClientRect().top >= deck.getBoundingClientRect().bottom;
+    }));
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const deck = card.locator('.card-stack');
+    const front = deck.locator('.card-stack__card--front');
+    const immediatePage = await deck.evaluate((element) => {
+      element.closest('dialog').querySelector('button[aria-label="上一条诊断"]').click();
+      return new Promise((resolve) => requestAnimationFrame(() => resolve({
+        frontSelected: !!element.querySelector('.card-stack__card--front .debug-issue-face[data-deck-position="0"]'),
+        movingCards: element.querySelectorAll('.card-stack__card--incoming, .card-stack__card--flyer').length,
+      })));
+    });
+    assert.deepEqual(immediatePage, { frontSelected: true, movingCards: 0 });
+    await issueDialog.getByText('1/2', { exact: true }).waitFor();
+    await front.locator('.debug-issue-face:not([inert])').waitFor();
+
+    // Drag the card header, leaving the code region available for text selection and scrolling.
+    const handle = await front.locator('.debug-issue-header').boundingBox();
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2 - 135, { steps: 10 });
+    await page.mouse.up();
+    await issueDialog.getByText('2/2', { exact: true }).waitFor();
+    await front.locator('.debug-issue-face:not([inert])').waitFor();
+    await deck.locator('.card-stack__card--flyer').waitFor({ state: 'detached' });
+    assert(await deck.locator('.card-stack__card-visual').evaluateAll((elements) =>
+      elements.every((element) => getComputedStyle(element).filter === 'none')));
+    assert(await deck.locator('.card-stack__card:not(.card-stack__card--front)').evaluateAll((elements) =>
+      elements.every((element) => getComputedStyle(element).visibility === 'hidden')));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await issueDialog.getByRole('button', { name: '上一条诊断' }).click();
+    await issueDialog.getByText('1/2', { exact: true }).waitFor();
+    await front.locator('.debug-issue-face:not([inert])').waitFor();
+    await page.mouse.click(1438, 480);
+    await issueDialog.waitFor({ state: 'hidden' });
+    const details = page.locator('.debug-update[role=alert]').getByRole('button', { name: /查看详情/ });
+    await details.click();
+    await page.setViewportSize({ width: 530, height: 740 });
+    await until(async () => await deck.evaluate((element) => element.getBoundingClientRect().width < 530));
+    await projectHeader.getByText(beforeDiagnostics.title, { exact: true }).waitFor();
+    assert(await card.evaluate((element) => {
+      const { left, right } = element.getBoundingClientRect();
+      return left > 0 && right < innerWidth;
+    }));
+    await page.keyboard.press('Tab');
+    assert(await issueDialog.evaluate((dialog) => dialog.contains(document.activeElement)));
+    await page.keyboard.press('Escape');
+    await issueDialog.waitFor({ state: 'hidden' });
+    await until(() => details.evaluate((button) => document.activeElement === button));
+    await details.click();
+    await issueDialog.getByRole('button', { name: '在源代码中查看' }).click();
+    await issueDialog.waitFor({ state: 'hidden' });
+    await inspector.locator('.debug-source-line-highlight[data-line]').waitFor();
+
+    const roots = (await project()).sourceRoots;
+    const aeris = roots.find(({ label }) => label === 'aeris-ui');
+    assert(aeris);
+    assert.equal(await fetch(origin + '/devbox-source?' + new URLSearchParams({ root: aeris.id, file: 'src/devbox/mod.rs' }))
+      .then((response) => response.status), 200);
+    await symlink(rust, join(directory, 'src/diagnostic-link.rs'));
+    await writeFile(join(directory, 'src/diagnostic-large.rs'), 'x'.repeat(1024 * 1024 + 1));
+    await writeFile(join(directory, 'src/diagnostic-binary.rs'), Buffer.from([0, 255]));
+    const readStatus = (file) => fetch(origin + '/devbox-source?' + new URLSearchParams({ file })).then((response) => response.status);
+    assert.deepEqual(await Promise.all(['src/diagnostic-link.rs', '../Cargo.toml', 'src/diagnostic-large.rs',
+      'src/diagnostic-binary.rs'].map(readStatus)), [404, 404, 413, 415]);
+
+    const manifest = join(directory, 'Cargo.toml');
+    const originalManifest = await readFile(manifest, 'utf8');
+    const local = join(directory, 'diagnostic-helper');
+    await mkdir(join(local, 'src'), { recursive: true });
+    await writeFile(join(local, 'Cargo.toml'), '[package]\nname = "diagnostic-helper"\nversion = "0.1.0"\nedition = "2021"\n');
+    await writeFile(join(local, 'src/lib.rs'), 'pub const CHECK: u8 = "dependency error";\n');
+    await writeFile(rust, originalRust);
+    await writeFile(manifest, originalManifest.replace('[dependencies]', '[dependencies]\ndiagnostic-helper = { path = "diagnostic-helper" }'));
+    await issueDialog.getByText(/diagnostic-helper \/ src\/lib.rs:\d+:\d+/).waitFor();
+    await issueDialog.getByRole('button', { name: '在源代码中查看' }).click();
+    await inspector.getByRole('region', { name: 'src/lib.rs', exact: true }).waitFor();
+    await inspector.locator('.debug-source-line-highlight[data-line="1"]').waitFor();
+    await details.click();
+    await issueDialog.waitFor();
+    await writeFile(manifest, originalManifest);
+
+    // The exported back callback makes a real Rust panic in only the chosen iframe.
+    const panicRust = originalRust.replace(/(pub extern "C" fn aeris_devbox_back\(\) \{\n)[^}]*\n\}/,
+      '$1    panic!("DEVBOX_TEST_PANIC");\n}');
+    assert.notEqual(panicRust, originalRust);
+    await writeFile(rust, panicRust
+      + '\n#[deprecated(note = "DEVBOX_TEST_WARNING")]\nfn diagnostic_warning() {}\n'
+      + '#[allow(dead_code)]\n#[warn(unused_variables)]\nfn trigger_warning() { let devbox_unused = 1; diagnostic_warning(); }\n');
+    const panicBuild = await buildAfter(beforeDiagnostics.publishedBuildId);
+    assert.equal(panicBuild.diagnostics.errors.length, 0);
+    assert(panicBuild.diagnostics.warnings.some(({ message }) => message.includes('DEVBOX_TEST_WARNING')));
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await issueDialog.waitFor({ state: 'hidden' });
+    const warnings = page.getByRole('button', { name: /个警告/ });
+    await warnings.click();
+    await issueDialog.getByRole('tab', { name: /警告/ }).waitFor();
+    const aerisPage = panicBuild.diagnostics.warnings.findIndex(({ message }) =>
+      message.includes('aeris_ui::device::page::button_in'));
+    assert(aerisPage >= 0);
+    const turnPage = (button) => issueDialog.getByRole('button', { name: button }).click();
+    for (let index = 0; index < aerisPage; index++) await turnPage('下一条诊断');
+    await repair.getByText('aeris_ui::device::page::button_in', { exact: true }).waitFor();
+    const advice = repair.getByText(/建议改用 page::button_with_options and ButtonOptions/);
+    await advice.waitFor();
+    assert.deepEqual(await advice.locator('code').allTextContents(), ['page::button_with_options', 'ButtonOptions']);
+    const repairPage = panicBuild.diagnostics.warnings.findIndex(({ message }) => message.includes('devbox_unused'));
+    assert(repairPage >= 0);
+    const direction = repairPage < aerisPage ? '上一条诊断' : '下一条诊断';
+    for (let index = 0; index < Math.abs(repairPage - aerisPage); index++) {
+      await turnPage(direction);
+    }
+    await repair.locator('pre').getByText('_devbox_unused', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    const oldUrl = await source(devices[0]);
+    await toolbar('重载全部设备').click();
+    await until(async () => await source(devices[0]) !== oldUrl);
+    const panicPreview = await frame(devices[0]);
+    await panicPreview.evaluate(() => { try { window.Module._devbox_back(); } catch { /* Emscripten aborts after the hook. */ } });
+    await page.getByText('当前设备出现运行错误', { exact: true }).waitFor();
+    await details.click();
+    await issueDialog.getByRole('heading', { name: 'DEVBOX_TEST_PANIC' }).waitFor();
+    await until(() => issueDialog.getByRole('button', { name: '在源代码中查看' }).isEnabled());
+    await page.keyboard.press('Escape');
+    await page.locator('.debug-device-label').nth(1).click();
+    await details.waitFor({ state: 'hidden' });
+    await page.locator('.debug-device-label').nth(0).click();
+    await details.waitFor();
+    await writeFile(rust, originalRust);
+    await buildAfter(panicBuild.publishedBuildId);
+    await toolbar('重载全部设备').click();
+    await details.waitFor({ state: 'hidden' });
+
+    const failHeartbeat = (route) => route.abort();
+    await page.route('**/devbox-ping', failHeartbeat);
+    await page.getByText('DevBox 服务已断开', { exact: true }).waitFor();
+    assert(await toolbar('重新构建全部设备').isDisabled());
+    await page.unroute('**/devbox-ping', failHeartbeat);
+    await page.getByRole('button', { name: '重试', exact: true }).click();
+    await page.getByText('已重新连接', { exact: true }).waitFor();
+    await until(() => toolbar('重新构建全部设备').isEnabled());
+
+    const previousSession = (await project()).serverSessionId;
+    server.kill('SIGTERM');
+    await exited;
+    await page.getByText('DevBox 服务已断开', { exact: true }).waitFor();
+    assert.equal(await startServer(Number(new URL(origin).port)), origin);
+    await until(() => toolbar('重载全部设备').isEnabled(), 60_000);
+    assert.notEqual((await project()).serverSessionId, previousSession);
+    await until(() => toolbar('重新构建全部设备').isEnabled(), 60_000);
   } catch (error) {
     error.message += '\n' + logs.join('').slice(-2500);
     throw error;

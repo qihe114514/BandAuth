@@ -55,7 +55,7 @@ cd watch/bandtotp
 主题色和 Band 10 Pro、Band 11、REDMI Watch 6 的预览配置集中在 `watch/bandtotp/aeris.config.toml`。按 [Aeris DevBox 文档](watch/bandtotp/vendor/aeris-ui/devbox/README.md)准备工具链。启动器和项目使用同一 [Aeris UI 修订](watch/bandtotp/vendor/aeris-ui/UPSTREAM.md)，在仓库根目录运行：
 
 ```bash
-cargo install --locked --force --git https://github.com/ClaralightDesign/Aeris-UI.git --rev 309ce0194c8d2d90dc56ff2a6c5fcf6299f7dc52 cargo-aeris-devbox
+cargo install --locked --force --git https://github.com/ClaralightDesign/Aeris-UI.git --rev 749f67e5ffe85a80fcc1b67872469bfac38acfcd cargo-aeris-devbox
 cargo aeris-devbox watch/bandtotp/aeris.config.toml
 ```
 

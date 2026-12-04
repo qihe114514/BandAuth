@@ -18,6 +18,7 @@ mod gallery;
 
 include!(concat!(env!("OUT_DIR"), "/aeris_theme.rs"));
 mod inputs;
+mod navigation;
 #[cfg(not(target_os = "emscripten"))]
 mod native_app;
 #[cfg(target_os = "emscripten")]

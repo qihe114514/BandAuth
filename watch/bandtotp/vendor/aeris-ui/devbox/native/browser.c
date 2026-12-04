@@ -160,8 +160,8 @@ EM_JS(void, browser_display_size, (int *width, int *height), {
     HEAP32[height >>> 2] = Module.galleryDevice.height;
 });
 
-EM_JS(void, show_error, (void), {
-    Module.galleryError();
+EM_JS(void, show_error, (const char *reason), {
+    Module.galleryError(UTF8ToString(reason));
 });
 
 static uint16_t read_u16(const uint8_t *data) {
@@ -876,11 +876,17 @@ EMSCRIPTEN_KEEPALIVE void gallery_wheel(int x, int y, int dx, int dy) {
     lv_obj_scroll_by_raw(obj, horizontal ? offset : 0, horizontal ? 0 : offset);
 }
 
-EM_JS(void, browser_panic, (const char *file, size_t length, unsigned line), {
-    Module.galleryLog("error", new TextDecoder().decode(HEAPU8.subarray(file, file + length)) + ":" + line);
+EM_JS(void, browser_panic, (const char *file, size_t length, unsigned line, unsigned column,
+    const char *message, size_t message_len), {
+    const decoder = new TextDecoder();
+    Module.galleryError(decoder.decode(HEAPU8.subarray(message, message + message_len)), "panic",
+        decoder.decode(HEAPU8.subarray(file, file + length)), line, column);
 });
 
-void gallery_panic(const char *file, size_t length, unsigned line) { browser_panic(file, length, line); }
+void gallery_panic(const char *file, size_t length, unsigned line, unsigned column,
+    const char *message, size_t message_len) {
+    browser_panic(file, length, line, column, message, message_len);
+}
 
 EM_JS(void, add_utility_classes, (uintptr_t id, const char *source, size_t len), {
     if (!Module.galleryUtilityClasses) Module.galleryUtilityClasses = new Map();
@@ -1137,7 +1143,8 @@ static void inspect_tree(lv_obj_t *obj, lv_obj_t *parent, bool hidden, const cha
             || lv_obj_get_scroll_snap_y(obj) != LV_SCROLL_SNAP_NONE);
         lv_point_t end = {x, y};
         if (scroll && !hidden) lv_obj_get_scroll_end(obj, &end);
-        inspect_reload_state((uintptr_t)obj, x, y, scroll, snap, end.x != x || end.y != y);
+        const bool routing = !hidden && component && strcmp(component, "AerisUI.RouteShield") == 0;
+        inspect_reload_state((uintptr_t)obj, x, y, scroll, snap, routing || end.x != x || end.y != y);
     }
     if (!reload && nine_patch) {
         for (uint32_t index = 0; index < count; index++) {
@@ -1207,13 +1214,13 @@ int main(void) {
     int width, height;
     browser_display_size(&width, &height);
     if (width <= 0 || width > 1024 || height <= 0 || height > 1024) {
-        show_error();
+        show_error("Invalid preview display size");
         return 1;
     }
     const size_t buffer_size = sizeof(*framebuffer) * width * height;
     framebuffer = malloc(buffer_size);
     if (!framebuffer) {
-        show_error();
+        show_error("Unable to allocate the preview framebuffer");
         return 1;
     }
     lv_init();
@@ -1221,7 +1228,7 @@ int main(void) {
     lv_display_t *display = lv_display_create(width, height);
     if (!display) {
         free(framebuffer);
-        show_error();
+        show_error("Unable to initialize the preview display");
         return 1;
     }
     lv_display_set_color_format(display, LV_COLOR_FORMAT_ARGB8888);
@@ -1238,7 +1245,7 @@ int main(void) {
     lv_indev_set_mode(pointer, LV_INDEV_MODE_EVENT);
 
     if (aeris_devbox_mount() != 0) {
-        show_error();
+        show_error("The application failed to mount");
         return 1;
     }
     emscripten_set_main_loop(draw, 0, 1);

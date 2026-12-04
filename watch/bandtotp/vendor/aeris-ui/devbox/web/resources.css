@@ -23,7 +23,7 @@
   gap: 3px;
   container-type: inline-size;
 }
-.debug-resources[hidden], .debug-resource-browser[hidden], .debug-resources .debug-resource-inactive { display: none; }
+.debug-resources[hidden], .debug-resource-browser[hidden], .debug-font-tool[hidden] { display: none; }
 .debug-inspector[data-placement=bottom] .debug-resources { grid-column: 1 / -1; grid-row: 2; }
 .debug-resource-toolbar > .debug-tabs { flex: 1; min-width: 0; }
 .debug-resource-toolbar .debug-tab-indicator { background: var(--debug-hover); }
@@ -161,9 +161,7 @@
 .debug-resource-uses { border-block-start: 1px solid var(--debug-divider); padding-block-start: 2px; }
 .debug-resource-uses small { margin-inline-start: auto; color: var(--debug-muted); }
 
-.debug-resource-area { padding: 3px; }
-.debug-resource-pair { display: grid; gap: 3px; align-items: start; }
-.debug-resource-pair > .debug-resource-section + .debug-resource-section { border-block-start: 1px solid var(--debug-divider); }
+.debug-resource-section { border-block-start: 1px solid var(--debug-divider); }
 .debug-resource-section {
   --debug-resource-section-inset: 11px;
   display: grid;
@@ -202,7 +200,7 @@
 .debug-inspector .debug-resource-action:disabled { opacity: .45; cursor: default; }
 .debug-resource-file > span { flex: 1 1 85px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .debug-resource-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-.debug-resource-font-fields { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); max-width: 380px; }
+.debug-resource-font-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 98px), 1fr)); max-width: 380px; }
 .debug-resource-conversion-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .debug-resource-conversion-fields > .debug-resource-select { grid-column: 1 / -1; }
 .debug-resource-field { display: grid; gap: 4px; min-width: 0; }
@@ -497,14 +495,154 @@ body:has(.debug-resource-color-trigger[aria-expanded=true]) .debug-theme-color-h
 }
 .debug-resource-conversion-footer .debug-resource-image canvas { max-height: 72px; }
 .debug-resource-conversion-footer .debug-resource-actions { margin-inline-start: auto; }
-.debug-resource-image canvas, .debug-resource-glyph-preview canvas {
+.debug-resource-image canvas {
   display: block;
   max-width: 100%;
   max-height: 260px;
   object-fit: contain;
   image-rendering: pixelated;
 }
-.debug-resource-glyph-preview { background: #191919; }
+.debug-font-thumbnail-text {
+  color: var(--debug-text);
+  font-size: 32px;
+  font-synthesis: none;
+  white-space: nowrap;
+}
+.debug-font-bitmap {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+@media (prefers-color-scheme: light) {
+  .debug-font-bitmap { filter: invert(.88); }
+}
+.debug-font-specimen { display: grid; min-width: 0; gap: 5px; }
+.debug-font-specimen-art, .debug-font-sample {
+  min-width: 0;
+  padding: 7px 8px;
+}
+.debug-font-specimen-art {
+  font-size: clamp(22px, 7cqi, 40px);
+  line-height: 1.25;
+  font-synthesis: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+:is(.debug-font-specimen-art, .debug-font-sample) .debug-font-bitmap { max-block-size: 100px; }
+.debug-font-tool {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  gap: 3px;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.debug-font-tool[data-preview=true] {
+  grid-template: "characters characters" minmax(0, 1fr) "settings inspector" minmax(0, 38%) /
+    minmax(0, 1.1fr) minmax(0, 1fr);
+}
+.debug-font-settings { grid-area: settings; }
+.debug-font-tool[data-preview=false] .debug-font-settings { grid-area: auto; }
+.debug-font-inspector { grid-area: inspector; }
+.debug-font-characters {
+  display: flex;
+  flex-direction: column;
+  grid-area: characters;
+}
+.debug-font-grid-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--debug-divider);
+  border-radius: 0;
+}
+.debug-font-grid-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-inline: 2px;
+}
+.debug-font-grid-title h2 { margin: 0; font-size: inherit; font-weight: 600; }
+.debug-font-grid-title span { color: var(--debug-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.debug-font-search {
+  flex: 1 1 128px;
+  min-width: 0;
+  max-width: 228px;
+  padding-inline: 7px;
+  background: var(--debug-chrome);
+  border: 1px solid var(--debug-divider);
+}
+.debug-font-search > input { width: 100%; height: 28px; font: inherit; }
+.debug-font-search:focus-within { border-color: var(--debug-accent); }
+.debug-font-grid-scroll { flex: 1; }
+.debug-font-grid-track { position: relative; }
+.debug-font-grid {
+  position: absolute;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.debug-font-glyph-tile {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 2px 3px 4px;
+  overflow: hidden;
+  border: 1px solid var(--debug-divider);
+  border-radius: 8px;
+  background: var(--debug-chrome);
+  color: var(--debug-text);
+  cursor: pointer;
+}
+.debug-font-glyph-tile:hover { background: var(--debug-hover); }
+.debug-font-glyph-tile[aria-pressed=true] {
+  border-color: var(--debug-accent);
+  background: var(--debug-selection);
+}
+.debug-font-glyph-tile:focus-visible { outline: 2px solid var(--debug-accent); outline-offset: -2px; }
+.debug-font-glyph-art {
+  display: grid;
+  place-items: center;
+  max-width: 100%;
+  height: 100%;
+  min-height: 0;
+  font-size: 32px;
+  line-height: 1;
+  font-synthesis: none;
+}
+.debug-font-code {
+  color: var(--debug-muted);
+  font: 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+}
+.debug-font-glyph-tile[aria-pressed=true] .debug-font-code { color: var(--debug-accent); }
+.debug-font-inspector .debug-resource-heading .debug-font-code { font-size: 11px; }
+.debug-font-focused-glyph {
+  height: 104px;
+  padding: 7px;
+  font-size: 70px;
+  line-height: 1.2;
+  font-synthesis: none;
+}
+.debug-font-inspector .debug-resource-properties div,
+.debug-font-settings .debug-resource-properties div { grid-template-columns: minmax(0, 1fr) auto; }
+
+@container (min-width: 760px) {
+  .debug-font-tool[data-preview=true] {
+    grid-template: "settings characters inspector" minmax(0, 1fr) /
+      minmax(186px, .75fr) minmax(0, 2fr) minmax(160px, .65fr);
+  }
+}
+@container (max-width: 400px) {
+  .debug-font-focused-glyph { height: 82px; font-size: 53px; }
+}
 .debug-theme-tool {
   display: grid;
   flex: 1;
@@ -583,16 +721,10 @@ body:has(.debug-resource-color-trigger[aria-expanded=true]) .debug-theme-color-h
 }
 
 @container (min-width: 420px) {
-  .debug-resource-pair { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); }
-  .debug-resource-pair[data-preview=false] { grid-template-columns: minmax(0, 1fr); }
   .debug-resource-asset-detail[data-convert=true] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .debug-resource-pair > .debug-resource-section + .debug-resource-section,
   .debug-resource-asset-detail > .debug-resource-conversion {
     border-block-start: 0;
     border-inline-start: 1px solid var(--debug-divider);
-  }
-  .debug-resource-pair[data-preview=false] > .debug-resource-section + .debug-resource-section {
-    border-inline-start: 0;
   }
 }
 

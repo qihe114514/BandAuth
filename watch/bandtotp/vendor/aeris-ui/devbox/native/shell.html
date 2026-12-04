@@ -108,6 +108,18 @@
     function notify(type, data = {}) {
       if (debug) window.parent.postMessage({ type, ...data }, location.origin);
     }
+    function errorMessage(reason) {
+      return reason instanceof Error ? reason.message : String(reason ?? "无法加载组件预览。");
+    }
+    window.addEventListener("error", (event) => {
+      if (runtimeFailed || !event.message || event.error === "unwind") return;
+      notify("aeris-debug-error", { error: { source: "js", message: event.message,
+        file: event.filename, line: event.lineno, column: event.colno } });
+    });
+    window.addEventListener("unhandledrejection", (event) => {
+      if (runtimeFailed || event.reason === "unwind") return;
+      notify("aeris-debug-error", { error: { source: "js", message: errorMessage(event.reason) } });
+    });
     const point = (event) => {
       const bounds = canvas.getBoundingClientRect();
       return [
@@ -193,7 +205,10 @@
           memoryBytes = memory.byteLength;
           submissions++;
         }
-        if (!canvas.dataset.ready) canvas.dataset.ready = "true";
+        if (!canvas.dataset.ready) {
+          canvas.dataset.ready = "true";
+          notify("aeris-debug-ready");
+        }
       },
       galleryRenderStart() {
         renderStart = { time: performance.now(), submissions };
@@ -213,12 +228,12 @@
       },
       print(text) { console.log(text); Module.galleryLog("log", text); },
       printErr(text) { console.error(text); Module.galleryLog("error", text); },
-      galleryError() {
+      galleryError(reason, source = "abort", file, line, column) {
         if (runtimeFailed) return;
         runtimeFailed = true;
         for (const listener of performanceListeners) listener(null);
         performanceListeners.clear();
-        notify("aeris-debug-error");
+        notify("aeris-debug-error", { error: { source, message: errorMessage(reason), file, line, column, fatal: true } });
         viewport.hidden = true;
         document.getElementById("error").hidden = false;
       },
@@ -233,11 +248,10 @@
             try { Module.callMain(); }
             catch (error) {
               if (error !== "unwind" && !runtimeFailed) {
-                Module.galleryLog("error", error);
-                Module.galleryError();
+                Module.galleryError(error, "js");
               }
             }
-          });
+          }).catch((error) => Module.galleryError(error, "js"));
         };
         const ready = () => !!canvas.dataset.ready && !runtimeFailed;
         if (reloadable) {
@@ -361,7 +375,7 @@
         if (reload) reload.start();
         else boot();
       },
-      onAbort(reason) { Module.galleryLog("error", reason); Module.galleryError(); },
+      onAbort(reason) { Module.galleryError(reason); },
     };
   </script>
   {{{ SCRIPT }}}

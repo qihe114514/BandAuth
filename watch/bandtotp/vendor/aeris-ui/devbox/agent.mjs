@@ -198,7 +198,9 @@ export function createAgent({ buildState, directory, onSettingsChanged }) {
           if (data?.type === 'aeris-debug-log' && typeof data.level === 'string' && typeof data.text === 'string') {
             void window.devboxAgentEvent(data.level, data.text);
           } else if (data?.type === 'aeris-debug-error') {
-            void window.devboxAgentEvent(null);
+            const error = data.error;
+            if (typeof error?.message === 'string' && error.fatal) void window.devboxAgentEvent('error', error.message);
+            if (!error || error.fatal) void window.devboxAgentEvent(null);
           }
         });
       });

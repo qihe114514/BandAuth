@@ -2,7 +2,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer as createHttpServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
@@ -15,6 +15,9 @@ import { createFavicon } from './native/favicon.mjs';
 import { embedDisplays, loadDisplayProfiles, selectDisplayProfiles } from './native/devices.mjs';
 import { readThemeConfig, saveThemeConfig } from './native/theme-config.mjs';
 import { createThemeCompiler } from './native/theme-compiler.mjs';
+
+import { buildDiagnostics, cargoLine, compilerLine, frameAround, lockedDependencies, normalizeLocation,
+  reachablePackages, sourceCatalog } from './diagnostics.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 if (process.argv.includes('--help')) {
@@ -104,10 +107,10 @@ function serveSource(url, res) {
     res.end(JSON.stringify(data));
   };
   const finish = (status) => { res.statusCode = status; res.end(); };
-  const settings = config();
-  const packageRoot = dirname(resolve(project, settings.manifest));
-  const sourceRoot = realpathSync(packageRoot);
-  const initialSource = () => configuredSource(settings, packageRoot, url.searchParams.get('scene'));
+  const selected = sourceRoots.find(({ id }) => id === (url.searchParams.get('root') ?? 'app'));
+  if (!selected) return finish(404);
+  const sourceRoot = selected.directory;
+  const initialSource = () => selected.app ? configuredSource(sourceSettings, dirname(sourceManifest), url.searchParams.get('scene')) : undefined;
   if (url.searchParams.has('directory')) {
     const directory = url.searchParams.get('directory');
     const absolute = sourcePath(sourceRoot, directory);
@@ -120,15 +123,37 @@ function serveSource(url, res) {
     return json({ entries, initial: initial && sourceFileName(initial.split('/').at(-1)) && sourcePath(sourceRoot, initial) ? initial : undefined });
   }
   const file = url.searchParams.get('file') ?? initialSource();
-  if (!file || !sourceFileName(file.split('/').at(-1))) return finish(404);
-  const absolute = sourcePath(sourceRoot, file);
-  if (!absolute) return finish(404);
-  const info = statSync(absolute);
-  if (!info.isFile()) return finish(404);
-  if (info.size > maxSourceBytes) return finish(413);
-  const bytes = readFileSync(absolute);
-  if (bytes.includes(0)) return finish(415);
-  return json({ name: file, text: bytes.toString('utf8') });
+  const result = readSource(sourceRoot, file);
+  return result.status === 200 ? json({ name: file, text: result.text }) : finish(result.status);
+}
+
+function readSource(base, file) {
+  if (!file || !sourceFileName(file.split('/').at(-1))) return { status: 404 };
+  try {
+    const absolute = sourcePath(base, file);
+    if (!absolute) return { status: 404 };
+    const info = statSync(absolute);
+    if (!info.isFile()) return { status: 404 };
+    if (info.size > maxSourceBytes) return { status: 413 };
+    const bytes = readFileSync(absolute);
+    if (bytes.length > maxSourceBytes) return { status: 413 };
+    if (bytes.includes(0)) return { status: 415 };
+    try { return { status: 200, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }; }
+    catch { return { status: 415 }; }
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return { status: 404 };
+    throw error;
+  }
+}
+
+function resolveSource(file, options) {
+  return normalizeLocation(file, {
+    roots: sourceRoots,
+    readSource(base, path) {
+      try { return readSource(base, path).text; } catch { return undefined; }
+    },
+    ...options,
+  });
 }
 
 const resourceExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.bmp', '.ico', '.bin',
@@ -260,6 +285,30 @@ let agentReady = false;
 let active = false;
 let debounce;
 let publishedProject;
+const serverSessionId = randomUUID();
+let lastDiagnostics = buildDiagnostics(0).finish(true);
+let diagnosticVersions = {};
+let publishedRefresh = false;
+let sourceRoots = [];
+let sourceSettings;
+let sourceManifest;
+let sourceWorkspace;
+let sourcePackages = new Map();
+
+function setSourceSettings(settings) {
+  sourceSettings = settings;
+  const manifest = resolve(project, settings.manifest);
+  if (sourceManifest === manifest) return;
+  sourceManifest = manifest;
+  diagnosticVersions = {};
+  sourceWorkspace = dirname(manifest);
+  sourcePackages = new Map();
+  let directory = sourceWorkspace;
+  try { directory = realpathSync(directory); } catch { /* missing manifest directory */ }
+  sourceRoots = [{ id: 'app', label: settings.title, app: true, directory, alias: sourceWorkspace }];
+  sourceWorkspace = directory;
+}
+
 
 function projectContext(settings) {
   return {
@@ -298,17 +347,23 @@ function projectInfo(settings) {
 }
 
 function dependencyInfo(metadata, rootPackage) {
-  const graph = new Map(metadata.resolve?.nodes.map((node) => [node.id, node.dependencies]));
-  const pending = [rootPackage.id];
-  const reachable = new Set();
-  for (const id of pending) {
-    if (reachable.has(id)) continue;
-    reachable.add(id);
-    pending.push(...(graph.get(id) ?? []));
-  }
-  return metadata.packages
-    .filter(({ id, name }) => reachable.has(id) && ['canopus-runtime', 'canopus-abi', 'aeris-ui'].includes(name))
+  return reachablePackages(metadata, rootPackage)
+    .filter(({ name }) => ['canopus-sdk', 'canopus-runtime', 'canopus-abi', 'aeris-ui'].includes(name))
     .map(({ name, version, source }) => ({ name, version, revision: source?.match(/#([a-f0-9]{7,})$/i)?.[1], local: !source }));
+}
+
+function diagnosticDependencyVersions(metadata, rootPackage, dependencies) {
+  function versions(packages, names) {
+    for (const name of names) {
+      const matches = packages.filter((item) => item.name === name).map(({ version }) => version);
+      if (matches.length) return [...new Set(matches)].join(' / ');
+    }
+  }
+  const sdk = ['canopus-sdk', 'canopus-runtime', 'canopus-abi'];
+  // Canopus is often a native-only dependency and therefore absent from the WASM metadata.
+  const canopus = versions(dependencies, sdk) ?? versions(
+    lockedDependencies(readToml(join(metadata.workspace_root, 'Cargo.lock'))?.package ?? [], rootPackage), sdk);
+  return { canopus, aerisUi: versions(dependencies, ['aeris-ui']) };
 }
 
 function agentBuildState() {
@@ -332,10 +387,16 @@ function log(level, text) {
 
 function updateStatus(status, refresh = false) {
   buildStatus = status;
-  server?.ws.send('aeris:build', { status, refresh, publishedBuildId });
+  server?.ws.send('aeris:build', { status, refresh, publishedBuildId, ...diagnosticsState() });
 }
 
-async function run(command, args, options, capture = false) {
+function diagnosticsState() {
+  return { serverSessionId, buildId, diagnostics: lastDiagnostics, publishedRefresh,
+    diagnosticProject: { title: sourceSettings?.title, ...diagnosticVersions },
+    sourceRoots: sourceRoots.map(({ id, label, app }) => ({ id, label, app })) };
+}
+
+async function run(command, args, options, capture = false, output = (line) => log('log', line + '\n')) {
   if (stopped) throw new Error('DevBox 已退出。');
   return new Promise((done, fail) => {
     let stdout = '';
@@ -347,9 +408,9 @@ async function run(command, args, options, capture = false) {
       process.stdout.setEncoding('utf8');
       process.stdout.on('data', (chunk) => { stdout += chunk; });
     } else {
-      createInterface({ input: process.stdout, crlfDelay: Infinity }).on('line', (line) => log('log', line + '\n'));
+      createInterface({ input: process.stdout, crlfDelay: Infinity }).on('line', (line) => output(line, 'stdout'));
     }
-    createInterface({ input: process.stderr, crlfDelay: Infinity }).on('line', (line) => log('log', line + '\n'));
+    createInterface({ input: process.stderr, crlfDelay: Infinity }).on('line', (line) => output(line, 'stderr'));
     process.once('error', fail);
     process.once('close', (code) => {
       if (child === process) child = undefined;
@@ -365,12 +426,43 @@ function watch(paths) {
   server?.watcher.add(paths);
 }
 
-async function build() {
+async function build(diagnostics, stage) {
   const settings = config();
+  setSourceSettings(settings);
+  function remember(text) {
+    for (const line of text.trimEnd().split('\n').slice(-40)) {
+      if (stage.tail.length === 40) stage.tail.shift();
+      stage.tail.push(line.slice(0, 4096));
+    }
+  }
+  function output(line, stream) {
+    const normalize = (file, packageId, diagnosticManifest) => {
+      const pkg = sourcePackages.get(packageId);
+      const owner = pkg?.manifest_path ?? diagnosticManifest;
+      const base = stage.source === 'cc' || stage.source === 'link' ? stage.cwd : sourceWorkspace;
+      const ownerRoot = sourceRoots.find((entry) => entry.packageId === packageId);
+      const bases = ownerRoot ? [ownerRoot.directory, base] : owner ? [dirname(owner), base] : [base];
+      return resolveSource(file, { bases, rootId: ownerRoot?.id, external: !!pkg?.source });
+    };
+    if (stage.name === 'Cargo' && stream === 'stdout') {
+      const parsed = cargoLine(line, { normalize });
+      diagnostics.add(parsed.diagnostic);
+      if (parsed.log !== undefined) {
+        remember(parsed.log);
+        log(parsed.diagnostic?.severity ?? 'log', parsed.log.replace(/\n?$/, '\n'));
+      }
+    } else {
+      remember(line);
+      diagnostics.add(compilerLine(line, stage.source, normalize, sourceManifest));
+      log('log', line + '\n');
+    }
+  }
+  function phase(name, source = 'rust', cwd = root) { Object.assign(stage, { name, source, cwd, tail: [] }); }
   agent.configure(settingsDefaults(settings));
   const manifest = resolve(project, settings.manifest);
   watch([manifest, resolve(manifest, '../src'), resolve(manifest, '../Canopus.toml'),
     ...(settings.watch ?? []).map((path) => resolve(project, path))]);
+  phase('构建工具');
   const { lvgl, emcc, emar, env, cargo, compiler, emscripten } = resolveTools();
   const cargoEnvironment = {
     ...env,
@@ -378,10 +470,19 @@ async function build() {
     CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS: '-C panic=abort',
   };
   const features = settings.features?.length ? ['--features', settings.features.join(',')] : [];
+  phase('Cargo metadata');
   const metadata = JSON.parse(await run(cargo,
     ['metadata', ...features, '--format-version', '1', '--filter-platform', target, '--manifest-path', manifest],
-    { cwd: root, env: cargoEnvironment }, true));
-  const packageInfo = metadata.packages.find(({ manifest_path }) => manifest_path === manifest);
+    { cwd: root, env: cargoEnvironment }, true, output));
+  const canonicalManifest = realpathSync(manifest);
+  const packageInfo = metadata.packages.find(({ manifest_path }) => manifest_path === manifest || manifest_path === canonicalManifest);
+  const dependencies = packageInfo ? dependencyInfo(metadata, packageInfo) : [];
+  if (packageInfo) {
+    sourceWorkspace = realpathSync(metadata.workspace_root);
+    sourcePackages = new Map(metadata.packages.map((pkg) => [pkg.id, pkg]));
+    sourceRoots = sourceCatalog(metadata, packageInfo, realpathSync);
+    diagnosticVersions = diagnosticDependencyVersions(metadata, packageInfo, dependencies);
+  }
   const library = packageInfo?.targets.find(({ crate_types }) => crate_types.includes('staticlib'));
   if (!library) throw new Error('预览 Cargo.toml 需要声明 [lib] crate-type = ["staticlib"]。');
   const info = projectInfo(settings);
@@ -402,10 +503,12 @@ async function build() {
     const to = join(nativeBuild, name);
     if (!existsSync(to) || !readFileSync(from).equals(readFileSync(to))) cpSync(from, to);
   }
-  await run(cargo, ['build', ...features, '--lib', '--release', '--target', target, '--manifest-path', manifest],
-    { cwd: root, env: cargoEnvironment });
+  phase('Cargo');
+  await run(cargo, ['build', '--message-format=json', ...features, '--lib', '--release', '--target', target, '--manifest-path', manifest],
+    { cwd: root, env: cargoEnvironment }, false, output);
+  phase('Make', 'cc', nativeBuild);
   await run('make', ['-s', '-j', process.env.AERIS_BUILD_JOBS ?? '8', 'EMCC=' + emcc, 'EMAR=' + emar],
-    { cwd: nativeBuild, env });
+    { cwd: nativeBuild, env }, false, output);
 
   const stagingDirectory = mkdtempSync(join(buildRoot, 'preview-'));
   const staging = join(stagingDirectory, 'preview.html');
@@ -414,11 +517,12 @@ async function build() {
     const reload = readFileSync(join(root, 'native/reload.js'), 'utf8');
     writeFileSync(shell, readFileSync(join(root, 'native/shell.html'), 'utf8')
       .replace('<!-- AERIS_RELOAD_SCRIPT -->', () => '<script>\n' + reload + '\n</script>'));
+    phase('Emscripten 链接', 'link', nativeBuild);
     await run(emcc, ['-Os', '-flto', '-sSINGLE_FILE=1', '-sEXPORTED_RUNTIME_METHODS=UTF8ToString,callMain', '-sALLOW_MEMORY_GROWTH=1', '-sSTACK_SIZE=131072',
       '--shell-file', shell, 'browser.o',
       join(cargoEnvironment.CARGO_TARGET_DIR, target, 'release', 'lib' + library.name.replaceAll('-', '_') + '.a'),
       'liblvgl.a', '-o', staging],
-    { cwd: nativeBuild, env });
+    { cwd: nativeBuild, env }, false, output);
     const license = [join(aerisRoot, 'LICENSE'), join(lvgl, 'LICENCE.txt'),
       join(aerisRoot, 'crates/aeris-ui/fonts/OFL.txt')].map((path) => readFileSync(path, 'utf8')).join('\n');
     const html = readFileSync(staging, 'utf8');
@@ -431,7 +535,7 @@ async function build() {
   return {
     ...info,
     app: { ...info.app, package: packageInfo.name, version: info.app.version ?? packageInfo.version },
-    tools: { ...info.tools, dependencies: dependencyInfo(metadata, packageInfo), emscripten,
+    tools: { ...info.tools, dependencies, emscripten,
       lvgl: lvglVersion.every(Boolean) ? lvglVersion.join('.') : undefined },
   };
 }
@@ -446,20 +550,27 @@ async function runQueued() {
   queuedClean = false;
   queuedRefresh = false;
   updateStatus('building');
+  const diagnostics = buildDiagnostics(buildId);
+  const stage = { name: '项目配置', source: 'rust', tail: [] };
   try {
     if (clean) {
       rmSync(cargoTarget, { recursive: true, force: true });
       rmSync(native, { recursive: true, force: true });
       log('info', '已清理 DevBox 构建缓存，开始重新构建。\n');
     }
-    publishedProject = await build();
+    publishedProject = await build(diagnostics, stage);
     if (!stopped) {
       publishedBuildId = buildId;
+      publishedRefresh = refresh;
+      lastDiagnostics = diagnostics.finish(true);
       updateStatus('ready', refresh);
     }
   } catch (error) {
     if (!stopped) {
       log('error', error.message + '\n');
+      if (!diagnostics.hasError()) diagnostics.add({ severity: 'error', source: stage.source,
+        message: stage.name + '：' + error.message, codeFrame: [], notes: [], rendered: stage.tail.join('\n') || undefined });
+      lastDiagnostics = diagnostics.finish(false);
       updateStatus('failed', refresh);
     }
   } finally {
@@ -542,19 +653,31 @@ async function serve(req, res, next) {
     } else if (url.pathname === '/devbox-favicon.png') {
       const icon = await renderFavicon(config());
       res.writeHead(200, { 'Content-Type': 'image/png' }).end(icon);
+    } else if (url.pathname === '/devbox-ping') {
+      if (req.method === 'GET') res.writeHead(204).end();
+      else res.writeHead(405, { Allow: 'GET' }).end();
     } else if (url.pathname === '/devbox-project.json') {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       const { title, scenes, devices } = publishedProject;
       res.end(JSON.stringify({ title, scenes, devices, app: publishedProject.app, tools: publishedProject.tools,
-        status: buildStatus, ...agent.previewSettings(), publishedBuildId, logs: history, hasPreview: existsSync(preview), demo }));
-    } else if (url.pathname === '/devbox-source' || url.pathname === '/devbox-resources') {
+        status: buildStatus, ...agent.previewSettings(), publishedBuildId, ...diagnosticsState(), workbenchHmr: !agentMode, logs: history, hasPreview: existsSync(preview), demo }));
+    } else if (['/devbox-source', '/devbox-source-location', '/devbox-resources'].includes(url.pathname)) {
       if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host ?? '')) {
         res.statusCode = 403;
         res.end();
         return;
       }
       if (url.pathname === '/devbox-source') serveSource(url, res);
-      else if (req.method === 'GET') serveResources(url, res);
+      else if (req.method === 'GET' && url.pathname === '/devbox-source-location') {
+        if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return res.writeHead(403).end();
+        const file = url.searchParams.get('file'), line = Number(url.searchParams.get('line'));
+        const found = file && file.length <= 4096 && Number.isSafeInteger(line) && line > 0
+          ? resolveSource(file, { bases: [sourceWorkspace, ...sourceRoots.map(({ directory }) => directory)], unique: true }) : undefined;
+        if (!found || found.root === 'external') return res.writeHead(404).end();
+        const { root, file: path, text } = found;
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+          .end(JSON.stringify({ root, file: path, codeFrame: frameAround(text, line) }));
+      } else if (req.method === 'GET') serveResources(url, res);
       else res.writeHead(405, { Allow: 'GET' }).end();
     } else if (url.pathname === '/preview.html') {
       if (agent && url.searchParams.has('agentBuild') && (url.searchParams.get('agentBuild') !== String(publishedBuildId)
@@ -622,6 +745,7 @@ async function shutdown() {
 try {
   const initial = config();
   publishedProject = projectInfo(initial);
+  setSourceSettings(initial);
   const { createAgent } = await import('./agent.mjs');
   agent = createAgent({ buildState: agentBuildState, directory: agentDirectory,
     onSettingsChanged: () => server?.ws.send('aeris:settings', {}) });

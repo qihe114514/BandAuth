@@ -462,6 +462,7 @@ button[data-slot="smooth-corners"]:focus-visible { outline: 2px solid #69b6ff; o
   animation: debug-update-in .2s ease-out both;
 }
 .debug-update[data-status=failed],
+.debug-update[data-status=runtime-failed],
 .debug-update[data-status=restore-failed] {
   width: 653px;
   height: 40px;
@@ -486,8 +487,10 @@ button[data-slot="smooth-corners"]:focus-visible { outline: 2px solid #69b6ff; o
 .debug-layout-hint[data-build=building],
 .debug-layout-hint[data-build=restoring] { --debug-layout-hint-offset: 44px; }
 .debug-layout-hint[data-build=failed],
+.debug-layout-hint[data-build=runtime-failed],
 .debug-layout-hint[data-build=restore-failed] { --debug-layout-hint-offset: 48px; }
 .debug-layout-hint[data-build=failed][data-compact=true],
+.debug-layout-hint[data-build=runtime-failed][data-compact=true],
 .debug-layout-hint[data-build=restore-failed][data-compact=true] { --debug-layout-hint-offset: 80px; }
 @keyframes debug-update-in {
   from { opacity: 0; transform: translate(-50%, 8px); }
@@ -509,12 +512,14 @@ button[data-slot="smooth-corners"]:focus-visible { outline: 2px solid #69b6ff; o
 .debug-update[data-status=building] .debug-update-pane[data-pane=loading],
 .debug-update[data-status=restoring] .debug-update-pane[data-pane=loading],
 .debug-update[data-status=failed] .debug-update-pane[data-pane=failed],
+.debug-update[data-status=runtime-failed] .debug-update-pane[data-pane=failed],
 .debug-update[data-status=restore-failed] .debug-update-pane[data-pane=failed] {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
 }
 .debug-update[data-status=failed] .debug-update-pane[data-pane=loading],
+.debug-update[data-status=runtime-failed] .debug-update-pane[data-pane=loading],
 .debug-update[data-status=restore-failed] .debug-update-pane[data-pane=loading] { transform: translateY(-12px); }
 .debug-update-pane[data-pane=loading] {
   box-sizing: border-box;
@@ -574,6 +579,7 @@ button[data-slot="smooth-corners"]:focus-visible { outline: 2px solid #69b6ff; o
 .debug-update-actions { display: flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
 .debug-update[data-compact=true] .debug-update-errors { display: none; }
 .debug-update[data-compact=true][data-status=failed],
+.debug-update[data-compact=true][data-status=runtime-failed],
 .debug-update[data-compact=true][data-status=restore-failed] { height: 72px; }
 .debug-update[data-compact=true] .debug-update-pane[data-pane=failed] {
   flex-wrap: wrap;
@@ -1425,15 +1431,21 @@ button[data-slot="smooth-corners"]:focus-visible { outline: 2px solid #69b6ff; o
   from { opacity: 0; transform: translate(-50%, 3px); }
   to { opacity: 1; transform: translate(-50%, 0); }
 }
-.debug-tooltip-filter, .debug-tooltip-glass, .debug-tooltip-surface, .debug-tooltip-fill {
+.debug-glass-material, .debug-glass-defs, .debug-glass-blur, .debug-glass-edge, .debug-glass-fill {
   position: absolute;
   inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
 }
-.debug-tooltip-glass {
-  -webkit-backdrop-filter: blur(7px);
-  backdrop-filter: blur(7px);
+.debug-glass-blur {
+  -webkit-backdrop-filter: var(--debug-glass-blur, blur(16px) saturate(1.25));
+  backdrop-filter: var(--debug-glass-blur, blur(16px) saturate(1.25));
 }
-.debug-tooltip-fill { background: rgba(255, 255, 255, .25); }
+.debug-glass-fill { background: var(--debug-glass-fill, rgba(24, 24, 24, .72)); }
+.debug-tooltip-material { --debug-glass-blur: blur(7px); --debug-glass-fill: rgba(255, 255, 255, .25); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .debug-glass-material:not(.debug-tooltip-material) .debug-glass-fill { background: #202020; }
+}
 .debug-tooltip-body {
   position: relative;
   display: flex;

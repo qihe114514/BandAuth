@@ -15,6 +15,7 @@ import { RectangleIcon } from '@phosphor-icons/react/dist/csr/Rectangle';
 import { RectangleDashedIcon } from '@phosphor-icons/react/dist/csr/RectangleDashed';
 import { RulerIcon } from '@phosphor-icons/react/dist/csr/Ruler';
 import { SidebarSimpleIcon } from '@phosphor-icons/react/dist/csr/SidebarSimple';
+import { WarningDiamondIcon } from '@phosphor-icons/react/dist/csr/WarningDiamond';
 import { TerminalWindowIcon } from '@phosphor-icons/react/dist/csr/TerminalWindow';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import Scritto from '@scritto/react';
@@ -26,6 +27,11 @@ import { buildLayerGeometry, LayerHighlight, LayersPanel } from './layers';
 import { PerformancePanel } from './performance-panel';
 import { Console, logLevel, type Log } from './console';
 import { Sources } from './sources';
+import { ErrorOverlay } from './error-overlay';
+import { GlassSurface } from './glass';
+import { useBackendConnection } from './backend-connection';
+import { emptyDiagnostics, filePosition, issueText, type CodeLine, type Diagnostic, type Diagnostics, type DiagnosticProject,
+  type IssueTab, type SourceRoot, type SourceTarget } from './diagnostics';
 import { ResourcesPanel } from './resources-panel';
 import { Smooth, popoverStroke } from './smooth';
 import { useCanvasViewport } from './canvas-viewport';
@@ -64,12 +70,16 @@ function BuildActionLabel({ value, labels }: { value: string; labels: string[] }
 }
 type View = typeof views[number];
 type Status = 'ready' | 'building' | 'failed';
-type UpdateState = Exclude<Status, 'ready'> | 'restoring' | 'restore-failed';
-type Project = {
+type UpdateState = Exclude<Status, 'ready'> | 'restoring' | 'restore-failed' | 'runtime-failed';
+type Refresh = boolean | 'all';
+type BuildSnapshot = { serverSessionId: string; buildId: number; status: Status; publishedBuildId: number | null;
+  publishedRefresh: Refresh; diagnostics: Diagnostics; diagnosticProject: DiagnosticProject; sourceRoots: SourceRoot[] };
+type RuntimeIssue = Diagnostic & { url: string };
+type Project = BuildSnapshot & {
   title: string;
   scenes: { id: string; title: string }[];
   devices?: DeviceProfile[];
-  status: Status;
+  workbenchHmr?: boolean;
   hasPreview: boolean;
   hotReload: boolean;
   autoRefresh: boolean;
@@ -84,7 +94,6 @@ type Project = {
     dependencies?: { name: string; version: string; revision?: string; local: boolean }[];
   };
 };
-type Source = { name: string; text: string };
 type SessionSetting = 'cli' | 'mcp' | 'hotReload' | 'autoRefresh';
 type SessionSettings = Record<SessionSetting, boolean> & { revision: number; cliSession?: string; mcpConfig?: object };
 
@@ -290,6 +299,23 @@ export function Component() {
   const [deviceCrops, setDeviceCrops] = useState<Record<string, { url: string; height: number }>>({});
   const [previewRefresh, setPreviewRefresh] = useState<{ build: number; all: boolean } | null>(null);
   const [status, setStatus] = useState<Status>('ready');
+  const [diagnostics, setDiagnostics] = useState(emptyDiagnostics);
+  const [diagnosticProject, setDiagnosticProject] = useState<DiagnosticProject>();
+  const [sourceRoots, setSourceRoots] = useState<SourceRoot[]>([]);
+  const [runtimeIssues, setRuntimeIssues] = useState<Record<string, RuntimeIssue[]>>({});
+  const [overlay, setOverlay] = useState<'build' | 'manual'>();
+  const [selectedTab, setOverlayTab] = useState<IssueTab>('errors');
+  const [indices, setIndices] = useState({ errors: 0, warnings: 0 });
+  const [sourceTarget, setSourceTarget] = useState<SourceTarget>();
+  const overlayTrigger = useRef<HTMLElement | null>(null);
+  const sourceOnClose = useRef(false);
+  const overlayWasOpen = useRef(false);
+  const shownFailure = useRef('');
+  const lastRuntimeId = useRef(0);
+  const latestBuild = useRef<BuildSnapshot>(undefined);
+  const projectLoader = useRef<(signal: AbortSignal, initial?: boolean, recovering?: boolean) => Promise<boolean>>(async () => false);
+  const networkFailure = useRef(() => {});
+
   const [allLogs, setLogs] = useState<Log[]>([]);
   const logs = useMemo(() => allLogs.filter((entry) => !entry.device || entry.device === device.id), [allLogs, device.id]);
   const [notice, setNotice] = useState('');
@@ -313,6 +339,7 @@ export function Component() {
   const [inspectorWidth, setInspectorWidth] = useState(initialInspectorWidth);
   const [resizing, setResizing] = useState(false);
   const [dockOpen, setDockOpen] = useState(false);
+  const [copyKind, setCopyKind] = useState<'prompt' | 'issue'>('prompt');
   const [copyState, setCopyState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const [compactStatus, setCompactStatus] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
@@ -346,7 +373,17 @@ export function Component() {
   const stage = useRef<HTMLDivElement>(null);
   const preview = useRef<HTMLIFrameElement>(null);
   const frames = useRef(new Map<string, HTMLIFrameElement>());
+  function confirmPreview(id: string, url: string | null) {
+    if (!url) return;
+    setRuntimeIssues((previous) => {
+      const issues = previous[id];
+      if (!issues?.some((issue) => issue.url !== url)) return previous;
+      return { ...previous, [id]: issues.filter((issue) => issue.url === url) };
+    });
+  }
+
   const reloader = usePreviewReload((id, frame) => {
+    confirmPreview(id, frame.getAttribute('src'));
     const height = Number(frame.contentDocument?.getElementById('viewport')?.dataset.cropHeight);
     const url = frame.getAttribute('src');
     if (url && height > 0) setDeviceCrops((previous) => ({ ...previous, [id]: { url, height } }));
@@ -357,40 +394,106 @@ export function Component() {
   const activateDevice = useRef<(id: string) => void>(() => {});
   activateDevice.current = changeDevice;
   const hotReload = sessionSettings?.hotReload ?? project?.hotReload ?? true;
+  const runtime = runtimeIssues[device.id];
+  const recovery: Diagnostic | undefined = slot?.error ? {
+    id: device.id + ':restore', device: device.id, kind: 'runtime', severity: 'error', source: 'abort',
+    message: slot.error, codeFrame: [], notes: [],
+  } : undefined;
+  const issues = useMemo(() => ({
+    errors: [...diagnostics.errors, ...(runtime ?? []), ...(recovery ? [recovery] : [])],
+    warnings: diagnostics.warnings,
+  }), [diagnostics, runtime, slot?.error, device.id]);
+  const overlayTab = issues[selectedTab].length ? selectedTab : selectedTab === 'errors' ? 'warnings' : 'errors';
+  const overlayIndex = Math.max(0, Math.min(indices[overlayTab], issues[overlayTab].length - 1));
   const updateState: UpdateState | undefined = status === 'building' ? 'building'
     : status === 'failed' ? 'failed'
     : slot?.error ? 'restore-failed'
-    : slot?.pending ? 'restoring' : undefined;
+    : slot?.pending ? 'restoring'
+    : runtime?.length ? 'runtime-failed' : undefined;
   const progressShown = updateState === 'building' || updateState === 'restoring';
-  const failureShown = updateState === 'failed' || updateState === 'restore-failed';
+  const failureShown = !!updateState && !progressShown;
+
+  function showIssues(tab: IssueTab, trigger?: HTMLElement, preferRuntime = false) {
+    overlayTrigger.current = trigger ?? null;
+    setOverlayTab(tab);
+    if (preferRuntime) setIndices((previous) => ({ ...previous, errors: diagnostics.errors.length }));
+    setOverlay(status === 'failed' && tab === 'errors' && !preferRuntime ? 'build' : 'manual');
+  }
+
+  function closeOverlay() { setOverlay(undefined); }
+
+  useLayoutEffect(() => {
+    if (overlay) {
+      overlayWasOpen.current = true;
+      return;
+    }
+    if (!overlayWasOpen.current) return;
+    overlayWasOpen.current = false;
+    if (sourceOnClose.current) {
+      sourceOnClose.current = false;
+      overlayTrigger.current = null;
+      return;
+    }
+    const trigger = overlayTrigger.current;
+    overlayTrigger.current = null;
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    else (statusRef.current?.querySelector<HTMLElement>('[data-issue-trigger]') ?? stage.current)?.focus({ preventScroll: true });
+  }, [overlay]);
+
+  useEffect(() => {
+    if (overlay && !issues.errors.length && !issues.warnings.length) closeOverlay();
+    setIndices((previous) => {
+      const errors = Math.min(previous.errors, Math.max(0, issues.errors.length - 1));
+      const warnings = Math.min(previous.warnings, Math.max(0, issues.warnings.length - 1));
+      return errors === previous.errors && warnings === previous.warnings ? previous : { errors, warnings };
+    });
+  }, [overlay, issues.errors.length, issues.warnings.length]);
 
   function applySettings(settings: SessionSettings) {
     setSessionSettings((previous) => !previous || previous.revision < settings.revision ? settings : previous);
   }
 
+  async function readSettings(signal: AbortSignal) {
+    const at = latestBuild.current?.serverSessionId;
+    try {
+      const response = await fetch('/devbox-agent-settings', { signal, cache: 'no-store' });
+      if (!response.ok) return false;
+      const settings: SessionSettings = await response.json();
+      if (signal.aborted || at !== latestBuild.current?.serverSessionId) return false;
+      applySettings(settings);
+      return true;
+    } catch (error) {
+      if (!signal.aborted && error instanceof TypeError) networkFailure.current();
+      return false;
+    }
+  }
+
+  const connection = useBackendConnection(async (signal, recovering) => {
+    if (!await projectLoader.current(signal, false, recovering)) return false;
+    return !recovering && project?.workbenchHmr !== false || await readSettings(signal);
+  }, project?.workbenchHmr === false || !import.meta.hot);
+  const disconnected = connection.state !== 'online';
+  networkFailure.current = connection.networkError;
+
   useEffect(() => {
     const controller = new AbortController();
-    const { signal } = controller;
-    function readSettings() {
-      fetch('/devbox-agent-settings', { signal, cache: 'no-store' })
-        .then((response) => {
-          if (!response.ok) throw new Error();
-          return response.json() as Promise<SessionSettings>;
-        })
-        .then((settings) => { if (!signal.aborted) applySettings(settings); })
-        .catch(() => { if (!signal.aborted) setNotice('无法读取临时设置'); });
+    function refreshSettings() {
+      void readSettings(controller.signal).then((ok) => {
+        if (!ok && !controller.signal.aborted) setNotice('无法读取临时设置');
+      });
     }
-    readSettings();
+    refreshSettings();
     const hot = import.meta.hot;
-    hot?.on('aeris:settings', readSettings);
+    hot?.on('aeris:settings', refreshSettings);
     return () => {
       controller.abort();
-      hot?.off('aeris:settings', readSettings);
+      hot?.off('aeris:settings', refreshSettings);
     };
-  }, [controlsOpen]);
+  }, [controlsOpen, project?.serverSessionId]);
 
   async function toggleSetting(kind: SessionSetting) {
-    if (!sessionSettings || settingsUpdating) return;
+    if (disconnected || !sessionSettings || settingsUpdating) return;
+    const at = latestBuild.current?.serverSessionId;
     setSettingsUpdating(true);
     setNotice('');
     try {
@@ -400,8 +503,10 @@ export function Component() {
         body: JSON.stringify({ kind, enabled: !sessionSettings[kind] }),
       });
       if (!response.ok) throw new Error();
-      applySettings(await response.json());
-    } catch {
+      const settings: SessionSettings = await response.json();
+      if (at === latestBuild.current?.serverSessionId) applySettings(settings);
+    } catch (error) {
+      if (error instanceof TypeError) networkFailure.current();
       setNotice('无法更新临时设置');
     } finally {
       setSettingsUpdating(false);
@@ -409,13 +514,15 @@ export function Component() {
   }
 
   async function requestBuild(mode: 'rebuild' | 'rebuild-all' | 'clean') {
+    if (disconnected) return;
     setBuildRequest(true);
     setNotice(mode === 'clean' ? '等待清理缓存并重新构建'
       : mode === 'rebuild-all' ? '等待重新构建全部设备' : '等待重新构建');
     try {
       const response = await fetch('/devbox-build?' + new URLSearchParams({ mode }), { method: 'POST' });
       if (!response.ok) throw new Error();
-    } catch {
+    } catch (error) {
+      if (error instanceof TypeError) networkFailure.current();
       setNotice('无法请求重新构建');
     } finally {
       setBuildRequest(false);
@@ -441,7 +548,7 @@ export function Component() {
     preview.current = frames.current.get(device.id) ?? null;
   }, [device.id, previewUrl, hasPreview, project]);
   const { viewport, scale, space, dragging, reset, fit, zoomIn, zoomOut, setPercent } =
-    useCanvasViewport(stage, { preview, frameReady, previewUrl });
+    useCanvasViewport(stage, { preview, frameReady, previewUrl, enabled: overlay ? false : undefined });
   const altHeld = useLayoutModifier(frames, frameReady);
   const layoutMode = altHeld && hasPreview && !!project && !areaMode && !space && !dragging && !resizing;
   const [layoutArea, setLayoutArea] = useState<LayoutRect>();
@@ -496,7 +603,7 @@ export function Component() {
   }, [project?.title]);
 
   useEffect(() => {
-    if (!hasPreview || !project) return;
+    if (!project || (!hasPreview && !Object.keys(reloader.slots).length)) return;
     const options = devices.map(({ id }) => previewOptions(id));
     reloader.sync(options);
     if (previewRefresh && project.publishedBuildId === previewRefresh.build) {
@@ -559,78 +666,163 @@ export function Component() {
   }, [device.id, previewUrl, inspectLayers]);
 
   useEffect(() => {
+    const startup = new AbortController();
+    const seenRuntime = new Map<string, { url: string; keys: Set<string> }>();
     function onMessage(event: MessageEvent) {
       if (event.origin !== location.origin) return;
       const source = [...frames.current].find(([, frame]) => frame.contentWindow === event.source);
       if (!source) return;
       const [device, frame] = source;
       const data = event.data;
-      if (data?.type === 'aeris-debug-log' && typeof data.text === 'string') {
+      const url = frame.getAttribute('src');
+      if (!url) return;
+      if (data?.type === 'aeris-debug-ready') {
+        confirmPreview(device, url);
+      } else if (data?.type === 'aeris-debug-log' && typeof data.text === 'string') {
         append({ level: logLevel(data.level, data.text), source: '运行', text: data.text, device });
       } else if (data?.type === 'aeris-debug-error') {
-        append({ level: 'error', source: '运行', text: '无法加载组件预览。', device });
-        const url = frame.getAttribute('src');
-        setLayerSelection((previous) => previous?.url === url ? undefined : previous);
-        setDeviceSnapshots((previous) => {
-          if (previous[device]?.url !== url) return previous;
-          const next = { ...previous };
-          delete next[device];
-          return next;
-        });
+        const raw = data.error;
+        const message = typeof raw?.message === 'string' ? raw.message.slice(0, 16000) : '无法加载组件预览。';
+        const file = typeof raw?.file === 'string' ? raw.file.slice(0, 4096) : undefined;
+        const line = Number.isSafeInteger(raw?.line) && raw.line > 0 ? Number(raw.line) : undefined;
+        const column = Number.isSafeInteger(raw?.column) && raw.column > 0 ? Number(raw.column) : undefined;
+        const key = JSON.stringify([message, file, line]);
+        let seen = seenRuntime.get(device);
+        if (seen?.url !== url) {
+          seen = { url, keys: new Set() };
+          seenRuntime.set(device, seen);
+        }
+        if (seen.keys.has(key) || seen.keys.size >= 20) return;
+        seen.keys.add(key);
+        const issue: RuntimeIssue = { id: 'runtime:' + ++lastRuntimeId.current, device, url, kind: 'runtime',
+          severity: 'error', source: raw?.source === 'panic' || raw?.source === 'js' ? raw.source : 'abort',
+          message, location: file ? { root: 'external', file, line, column } : undefined, codeFrame: [], notes: [] };
+        append({ level: 'error', source: '运行', text: issue.location ? filePosition(issue.location) + ' ' + message : message, device });
+        setRuntimeIssues((previous) => ({ ...previous, [device]: [...(previous[device] ?? []).slice(-19), issue] }));
+        if (file && line && !/^[a-z][a-z\d+.-]*:\/\//i.test(file)) {
+          void fetch('/devbox-source-location?' + new URLSearchParams({ file, line: String(line) }),
+            { signal: startup.signal, cache: 'no-store' }).then(async (response) => {
+            if (!response.ok) return;
+            const resolved: { root: string; file: string; codeFrame: CodeLine[] } = await response.json();
+            if (startup.signal.aborted || frames.current.get(device)?.getAttribute('src') !== url) return;
+            setRuntimeIssues((previous) => ({ ...previous, [device]: (previous[device] ?? []).map((entry) => entry.id === issue.id
+              ? { ...entry, location: { root: resolved.root, file: resolved.file, line, column },
+                codeFrame: resolved.codeFrame.map((row) => row.line === line && column
+                  ? { ...row, highlight: [column, column + 1] } : row) } : entry) }));
+          }).catch((error) => { if (!startup.signal.aborted && error instanceof TypeError) networkFailure.current(); });
+        }
+        if (!raw || raw.fatal === true) {
+          setLayerSelection((previous) => previous?.url === url ? undefined : previous);
+          setDeviceSnapshots((previous) => {
+            if (previous[device]?.url !== url) return previous;
+            const next = { ...previous };
+            delete next[device];
+            return next;
+          });
+        }
       } else if (data?.type === 'aeris-preview-size' && Number.isInteger(data.height) && data.height > 0) {
-        const url = frame.getAttribute('src');
-        if (url) setDeviceCrops((previous) => ({ ...previous, [device]: { url, height: data.height } }));
+        setDeviceCrops((previous) => ({ ...previous, [device]: { url, height: data.height } }));
       }
     }
-    window.addEventListener('message', onMessage);
-    const hot = import.meta.hot;
-    const startup = new AbortController();
+
     let request = 0;
     let buildEvent = 0;
-    async function loadProject(initial = false, refresh: boolean | 'all' = false) {
+    let loaded: Project | undefined;
+    let snapshotSession = '';
+    const hot = import.meta.hot;
+    function accept(data: BuildSnapshot) {
+      const previous = latestBuild.current;
+      const sameSession = previous?.serverSessionId === data.serverSessionId;
+      if (sameSession && (data.buildId < previous.buildId
+        || (data.buildId === previous.buildId && previous.status !== 'building' && data.status === 'building'))) return false;
+      if (previous && !sameSession) {
+        reloader.resetPublication();
+        setPreviewRefresh(null);
+        setSessionSettings(undefined);
+      }
+      latestBuild.current = data;
+      setStatus(data.status);
+      setDiagnosticProject(data.diagnosticProject);
+      setSourceRoots(data.sourceRoots);
+      if (previous?.diagnostics.buildId !== data.diagnostics.buildId || !sameSession) {
+        setDiagnostics(data.diagnostics);
+        setIndices({ errors: 0, warnings: 0 });
+        setSourceRevision((value) => value + 1);
+      }
+      if (data.status === 'ready') {
+        setOverlay((current) => current === 'build' ? undefined : current);
+      } else if (data.status === 'failed' && data.diagnostics.errors.length) {
+        const key = data.serverSessionId + ':' + data.buildId;
+        let alreadyShown = shownFailure.current === key;
+        try {
+          alreadyShown ||= sessionStorage.getItem('aeris-devbox-shown-failure') === key;
+          if (!alreadyShown) sessionStorage.setItem('aeris-devbox-shown-failure', key);
+        } catch { /* sessionStorage may be unavailable */ }
+        if (!alreadyShown) {
+          shownFailure.current = key;
+          overlayTrigger.current = null;
+          setControlsOpen(false);
+          setCaptureOpen(false);
+          setScenesOpen(false);
+          setOverlayTab('errors');
+          setIndices({ errors: 0, warnings: 0 });
+          setOverlay('build');
+        }
+      }
+      reloader.setPublication(data.publishedBuildId);
+      return true;
+    }
+
+    async function loadProject(signal: AbortSignal, initial = false, recovering = false) {
       const id = ++request;
       const event = buildEvent;
       try {
-        const response = await fetch('/devbox-project.json', { signal: startup.signal, cache: 'no-store' });
+        const response = await fetch('/devbox-project.json', { signal, cache: 'no-store' });
         if (!response.ok) throw new Error();
         const data: Project = await response.json();
-        if (startup.signal.aborted || id !== request) return;
-        reloader.setPublication(data.publishedBuildId);
-        setProject(data);
+        if (signal.aborted || id !== request) return false;
+        if (event !== buildEvent && latestBuild.current?.serverSessionId !== data.serverSessionId) return false;
+        if (!accept(data)) return true;
+        const changed = !loaded || loaded.serverSessionId !== data.serverSessionId || loaded.publishedBuildId !== data.publishedBuildId;
+        const all = data.publishedRefresh === 'all';
+        if (loaded && changed && data.publishedBuildId !== null && (all || (data.hotReload && (data.publishedRefresh || data.autoRefresh)))) {
+          setPreviewRefresh({ build: data.publishedBuildId, all });
+        }
+        if (loaded && changed && data.publishedRefresh === true && !data.hotReload) setNotice('构建完成，可手动重载预览');
+        if (!loaded || changed || loaded.hasPreview !== data.hasPreview) setProject(data);
+        if (recovering || snapshotSession !== data.serverSessionId || !hot || data.workbenchHmr === false) {
+          snapshotSession = data.serverSessionId;
+          const entries: Log[] = data.logs.map((entry) => ({ ...entry, level: logLevel(entry.level, entry.text), source: '构建' }));
+          setLogs((previous) => [...entries, ...previous.filter(({ source }) => source === '运行')].slice(-500));
+        }
+        loaded = data;
         setProjectError(false);
         setHasPreview(data.hasPreview);
-        if (initial && event === buildEvent) {
-          setStatus(data.status);
-          setLogs(data.logs.map((entry) => ({ ...entry, level: logLevel(entry.level, entry.text), source: '构建' })));
+        return true;
+      } catch (error) {
+        if (!signal.aborted && id === request) {
+          if (initial) setProjectError(true);
+          if (error instanceof TypeError) networkFailure.current();
         }
-        if (!initial && data.publishedBuildId !== null && (refresh === 'all' || (data.hotReload && (refresh || data.autoRefresh)))) {
-          setPreviewRefresh({ build: data.publishedBuildId, all: refresh === 'all' });
-        }
-        if (refresh === true && !data.hotReload) setNotice('构建完成，可手动重载预览');
-      } catch {
-        if (!startup.signal.aborted && id === request) setProjectError(true);
+        return false;
       }
     }
-    function build({ status: next, refresh, publishedBuildId }: {
-      status: Status; refresh?: boolean | 'all'; publishedBuildId: number | null;
-    }) {
+    function build(data: BuildSnapshot & { refresh?: Refresh }) {
       buildEvent++;
-      setStatus(next);
-      if (refresh) setNotice((current) => current.startsWith('等待')
-        ? next === 'ready' ? '构建完成' : '构建失败，请查看控制台'
+      if (!accept(data)) return;
+      if (data.refresh && data.status !== 'building') setNotice((current) => current.startsWith('等待')
+        ? data.status === 'ready' ? '构建完成' : '构建失败，请查看详情'
         : current);
-      if (next === 'ready') {
-        reloader.setPublication(publishedBuildId);
-        setSourceRevision((value) => value + 1);
-        void loadProject(false, refresh);
-      }
+      if (data.status === 'ready') void loadProject(startup.signal);
     }
     function buildLog({ level, text }: { level: Log['level']; text: string }) {
       append({ level: logLevel(level, text), source: '构建', text });
     }
-    void loadProject(true);
+    projectLoader.current = loadProject;
+    window.addEventListener('message', onMessage);
     hot?.on('aeris:build', build);
     hot?.on('aeris:log', buildLog);
+    void loadProject(startup.signal, true);
     return () => {
       startup.abort();
       window.removeEventListener('message', onMessage);
@@ -642,6 +834,7 @@ export function Component() {
   useEffect(() => {
     if (!picking) return;
     function escape(event: KeyboardEvent) {
+      if (document.querySelector('.debug-issue-dialog[open]')) return;
       if (event.key === 'Escape') {
         setPicking(false);
         hover(undefined);
@@ -721,7 +914,7 @@ export function Component() {
   }
 
   function changeScene(id: string) {
-    if (id === slot?.active.scene) return;
+    if (disconnected || id === slot?.active.scene) return;
     const url = new URL(location.href);
     url.searchParams.set('scene', id);
     history.replaceState(null, '', url);
@@ -735,6 +928,7 @@ export function Component() {
     setPicking(false);
     setAreaMode(undefined);
     setArea(undefined);
+    setIndices({ errors: 0, warnings: 0 });
     setDeviceId(id);
   }
 
@@ -1078,6 +1272,7 @@ export function Component() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (document.querySelector('.debug-issue-dialog[open]')) return;
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       const element = event.target instanceof Element ? event.target : null;
       if (element?.closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -1114,22 +1309,15 @@ export function Component() {
     return () => window.removeEventListener('keydown', onKey);
   }, [pill]);
 
-  function promptText(source?: Source) {
-    const errors = logs.filter((entry) => entry.level === 'error');
-    const lines = [
-      'Aeris DevBox 构建失败，请帮我定位并修复。',
-      '',
+  function promptText(tab: IssueTab) {
+    const list = issues[tab];
+    const includeRuntime = list.some((issue) => issue.kind === 'runtime');
+    const includeBuild = list.some((issue) => issue.kind === 'build');
+    const recent = logs.filter((entry) => entry.source === '构建' ? includeBuild : includeRuntime).slice(-12);
+    return [tab === 'warnings' ? '请帮我分析 Aeris DevBox 的构建警告。' : '请帮我定位并修复 Aeris DevBox 的错误。',
       `项目：${project?.title ?? 'Aeris UI'}${scene ? ' / ' + scene.title : ''}`,
-      `错误数：${errorCount}`,
-      '',
-      '错误日志：',
-      ...(errors.length ? errors.map((entry) => `${entry.source}：${entry.text.trim()}`) : ['（没有捕获到错误输出）']),
-      '',
-      '最近日志：',
-      ...(logs.length ? logs.slice(-12).map((entry) => `${entry.source}/${entry.level}：${entry.text.trim()}`) : ['（无）']),
-    ];
-    if (source?.text) lines.push('', `当前场景源码（${source.name}）：`, '```', source.text, '```');
-    return lines.join('\n');
+      ...list.map(issueText), recent.length ? ['最近日志：', ...recent.map((entry) => `${entry.source}/${entry.level}：${entry.text.trim()}`)].join('\n') : '',
+    ].filter(Boolean).join('\n\n');
   }
 
   function flashCopy(state: 'copied' | 'failed') {
@@ -1145,7 +1333,7 @@ export function Component() {
       area.value = text;
       area.readOnly = true;
       area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
-      document.body.append(area);
+      (document.querySelector('.debug-issue-dialog[open]') ?? document.body).append(area);
       area.focus();
       area.select();
       const copied = document.execCommand('copy');
@@ -1170,23 +1358,16 @@ export function Component() {
     }
   }
 
-  async function copyPrompt() {
+  async function copyDiagnostic(text: string, kind: 'prompt' | 'issue') {
+    setCopyKind(kind);
     setCopyState('copying');
-    let source: Source | undefined;
-    try {
-      const response = await fetch('/devbox-source?' + new URLSearchParams({ scene: scene?.id ?? '' }), { cache: 'no-store' });
-      if (response.ok) {
-        const data: Source = await response.json();
-        if (data.text && data.text.length <= 30000) source = data;
-      }
-    } catch { /* 没有源码接口时只复制日志。 */ }
-    const copied = await writeClipboard(promptText(source));
-    flashCopy(copied ? 'copied' : 'failed');
+    flashCopy(await writeClipboard(text) ? 'copied' : 'failed');
   }
 
-  // 失败叠层可见时启用设计稿上的快捷键：Enter 打开详情，⌘/Ctrl+C 复制提示词。
+  function copyPrompt(tab: IssueTab = 'errors') { return copyDiagnostic(promptText(tab), 'prompt'); }
+
   useEffect(() => {
-    if (status !== 'failed') return;
+    if (!failureShown || overlay) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing) return;
       const element = event.target instanceof Element ? event.target : null;
@@ -1200,12 +1381,12 @@ export function Component() {
       if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
         if (element?.closest('button, a, [role="button"]')) return;
         event.preventDefault();
-        openView('控制台');
+        showIssues('errors', undefined, status !== 'failed');
       }
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [status, logs, project, scene?.id, scene?.title, errorCount]);
+  }, [failureShown, overlay, issues, logs, project, scene?.id, status]);
 
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
 
@@ -1244,20 +1425,25 @@ export function Component() {
           <div className="debug-logo"><img src={logo} alt="Aeris DevBox" /></div>
           <Hint label="重载全部设备">
             <Smooth radius={6}><Button isIconOnly variant="ghost" className="debug-icon" aria-label="重载全部设备"
-              isDisabled={!hasPreview} onPress={() => devices.forEach(({ id }) => reloader.reload(previewOptions(id), true))}>
+              isDisabled={disconnected || !hasPreview} onPress={() => devices.forEach(({ id }) => reloader.reload(previewOptions(id), true))}>
               <ArrowClockwiseIcon size={18} aria-hidden="true" />
             </Button></Smooth>
           </Hint>
           <Hint label="重新构建全部设备">
             <Smooth radius={6}><Button isIconOnly variant="ghost" className="debug-icon" aria-label="重新构建全部设备"
-              isDisabled={!project || buildRequest || status === 'building'} onPress={() => void requestBuild('rebuild-all')}>
+              isDisabled={disconnected || !project || buildRequest || status === 'building'} onPress={() => void requestBuild('rebuild-all')}>
               <HammerIcon size={18} aria-hidden="true" />
             </Button></Smooth>
           </Hint>
+          {!!diagnostics.warnings.length && <Hint label="查看构建警告">
+            <button type="button" className="debug-warning-chip" onClick={(event) => showIssues('warnings', event.currentTarget)}>
+              <WarningDiamondIcon size={14} aria-hidden="true" />{diagnostics.warnings.length} 个警告
+            </button>
+          </Hint>}
         </div>
         {project && project.scenes.length === 0 ? <span className="debug-app-title">{project.title}</span> :
         <Popover isOpen={scenesOpen} onOpenChange={setScenesOpen}>
-          <Smooth radius={6}><Button variant="ghost" className="debug-target" aria-label="选择场景">
+          <Smooth radius={6}><Button variant="ghost" className="debug-target" aria-label="选择场景" isDisabled={disconnected}>
             <span>{project?.title ?? "Aeris DevBox"}</span>{scene && <span className="debug-target-device"> · {scene.title}</span>}<CaretDownIcon size={12} aria-hidden="true" />
           </Button></Smooth>
           <Popover.Content placement="bottom" className="debug-popover-wrap"><Smooth radius={20} stroke={popoverStroke}><Popover.Dialog aria-label="预览场景" className="debug-popover debug-scroll-menu">
@@ -1390,7 +1576,7 @@ export function Component() {
                     viewport={{ className: 'debug-menu-viewport', role: 'region', 'aria-label': '设置内容' }}>
                     <div className="debug-preview-actions">
                       <Hint label="重载"><Smooth radius={12}><Button isIconOnly variant="ghost" aria-label="重载"
-                        isDisabled={!slot} onPress={() => reloader.reload(previewOptions(device.id), true)}>
+                        isDisabled={disconnected || !slot} onPress={() => reloader.reload(previewOptions(device.id), true)}>
                         <ArrowClockwiseIcon size={18} aria-hidden="true" />
                       </Button></Smooth></Hint>
                       <Hint label="截图"><Smooth radius={12}><Button isIconOnly variant="ghost" aria-label="截图"
@@ -1398,11 +1584,11 @@ export function Component() {
                         <CameraPlusIcon size={18} aria-hidden="true" />
                       </Button></Smooth></Hint>
                       <Hint label="重新构建"><Smooth radius={12}><Button isIconOnly variant="ghost" aria-label="重新构建"
-                        isDisabled={!project || buildRequest} onPress={() => void requestBuild('rebuild')}>
+                        isDisabled={disconnected || !project || buildRequest} onPress={() => void requestBuild('rebuild')}>
                         <HammerIcon size={18} aria-hidden="true" />
                       </Button></Smooth></Hint>
                       <Hint label="清理构建缓存"><Smooth radius={12}><Button isIconOnly variant="ghost" aria-label="清理构建缓存"
-                        isDisabled={!project || buildRequest} onPress={() => void requestBuild('clean')}>
+                        isDisabled={disconnected || !project || buildRequest} onPress={() => void requestBuild('clean')}>
                         <BroomIcon size={18} aria-hidden="true" />
                       </Button></Smooth></Hint>
                     </div>
@@ -1423,7 +1609,7 @@ export function Component() {
                         return <div className="debug-agent-setting" key={kind}>
                           <Smooth radius={12}><button type="button" className="debug-preview-setting"
                             role="switch" aria-label={label} aria-checked={enabled}
-                            disabled={!sessionSettings || settingsUpdating} onClick={() => void toggleSetting(kind)}>
+                            disabled={disconnected || !sessionSettings || settingsUpdating} onClick={() => void toggleSetting(kind)}>
                             <Smooth radius="capsule"><span className="debug-preview-setting-icon"><Icon size={16} aria-hidden="true" /></span></Smooth>
                             <span className="debug-preview-setting-label">
                               <span>{label}</span>
@@ -1455,10 +1641,18 @@ export function Component() {
         </div>
       </header>
 
-      <div className="debug-stage" ref={stage} data-ready={hasPreview && !!project}
+      <div className="debug-stage" ref={stage} tabIndex={-1} data-ready={hasPreview && !!project}
         data-pan={dragging ? 'dragging' : space ? 'ready' : undefined}>
+        {(disconnected || connection.recent) && <div className="debug-backend-banner">
+          <GlassSurface />
+          <div role="status">
+            <strong>{disconnected ? 'DevBox 服务已断开' : '已重新连接'}</strong>
+            {disconnected && <span>正在尝试重新连接…（改动暂不会构建）{connection.elapsed && ' 请检查终端里的 DevBox 进程。'}</span>}
+          </div>
+          {disconnected && <button type="button" onClick={connection.retry}>重试</button>}
+        </div>}
         {projectError && <p role="alert" className="debug-empty">无法读取项目配置。</p>}
-        {hasPreview && project && devices.map((profile) => {
+        {project && devices.map((profile) => {
           const entry = reloader.slots[profile.id];
           if (!entry) return null;
           const url = entry.active.url;
@@ -1548,6 +1742,19 @@ export function Component() {
         {inspected && <ElementCard node={inspected} detailed={picking} canvasWidth={width} canvasHeight={snapshot.height}
           scale={scale} panX={viewport.x + deviceOffset(device.id)} panY={viewport.y} />}
       </div>
+      <ErrorOverlay open={!!overlay} issues={issues} tab={overlayTab} index={overlayIndex}
+        roots={sourceRoots} project={diagnosticProject} copyLabel={copyPromptLabels[copyKind === 'prompt' ? copyState : 'idle']}
+        issueCopyLabel={copyKind === 'issue' && copyState !== 'idle' ? copyPromptLabels[copyState] : undefined}
+        onTab={setOverlayTab} onIndex={(index) => setIndices((current) => ({ ...current, [overlayTab]: index }))}
+        onClose={closeOverlay} onCopy={(issue) => void copyDiagnostic(issueText(issue), 'issue')} onCopyPrompt={() => void copyPrompt(overlayTab)}
+        onSource={(issue) => {
+          const location = issue.location;
+          if (!location) return;
+          sourceOnClose.current = true;
+          closeOverlay();
+          setSourceTarget({ root: location.root, file: location.file, line: location.line });
+          openView('源代码');
+        }} />
       {areaMode && <div className="debug-area-hint">
         <Smooth radius="capsule" stroke={{ ...popoverStroke, opacity: 0.14 }}>
           <div className="debug-capture-hint-body" role="status">
@@ -1583,25 +1790,25 @@ export function Component() {
             </div>
             : <div className="debug-update-message">
               <ProhibitInsetIcon size={18} className="debug-update-error-icon" aria-hidden="true" />
-              <span>{hasPreview ? '由于构建失败，当前预览未刷新' : '构建失败，暂时没有可预览的版本'}</span>
+              <span>{updateState === 'runtime-failed' ? '当前设备出现运行错误' : hasPreview ? '由于构建失败，当前预览未刷新' : '构建失败，暂时没有可预览的版本'}</span>
             </div>}
           <div className="debug-update-actions">
-            {updateState === 'restore-failed'
-              ? <Smooth radius={8}><button type="button" className="debug-update-action"
-                onClick={() => reloader.open(previewOptions(device.id))}>从首页启动新版</button></Smooth>
-              : <>
+            {updateState === 'restore-failed' && <Smooth radius={8}><button type="button" className="debug-update-action"
+              disabled={disconnected} aria-disabled={disconnected} onClick={() => reloader.open(previewOptions(device.id))}>
+              从首页启动新版</button></Smooth>}
+            <>
                 <span className="debug-update-errors">
-                  {errorCount > 0 ? <><span className="debug-update-error-dot" aria-hidden="true">
+                  {issues.errors.length > 0 ? <><span className="debug-update-error-dot" aria-hidden="true">
                     <CircleIcon size={7} weight="fill" />
-                  </span>{errorCount}个错误</> : '构建失败'}
+                  </span>{issues.errors.length}个错误</> : '构建失败'}
                 </span>
-                <Smooth radius={8}><button type="button" className="debug-update-action" onClick={() => openView('控制台')}>
-                  <BuildActionLabel value={inspectorOpen && view === '控制台' ? '已打开控制台' : '查看详情'}
-                    labels={['查看详情', '已打开控制台']} />
+                <Smooth radius={8}><button type="button" className="debug-update-action" data-issue-trigger
+                  onClick={(event) => showIssues('errors', event.currentTarget, updateState !== 'failed')}>
+                  <BuildActionLabel value="查看详情" labels={['查看详情']} />
                   <Smooth radius={4}><span className="debug-update-key">enter</span></Smooth>
                 </button></Smooth>
                 <Smooth radius={8}><button type="button" className="debug-update-action debug-update-copy" onClick={() => void copyPrompt()}>
-                  <BuildActionLabel value={copyPromptLabels[copyState]} labels={Object.values(copyPromptLabels)} />
+                  <BuildActionLabel value={copyPromptLabels[copyKind === 'prompt' ? copyState : 'idle']} labels={Object.values(copyPromptLabels)} />
                   <span className="debug-update-keys">
                     {apple
                       ? <Smooth radius={4}><span className="debug-update-key debug-update-key-icon"><CommandIcon size={14} aria-hidden="true" /></span></Smooth>
@@ -1609,11 +1816,11 @@ export function Component() {
                     <Smooth radius={4}><span className="debug-update-key" data-dim="true">C</span></Smooth>
                   </span>
                 </button></Smooth>
-              </>}
+            </>
           </div>
         </div>
       </div></Smooth>}
-      <span className="debug-sr-only" role="status">{copyState === 'copied' ? '提示词已复制' : copyState === 'failed' ? '无法复制提示词' : copyState === 'copying' ? '正在复制提示词' : ''}</span>
+      <span className="debug-sr-only" role="status">{copyState === 'idle' ? '' : copyKind === 'issue' ? '诊断' + copyPromptLabels[copyState] : '提示词' + copyPromptLabels[copyState]}</span>
     </section></Smooth>
 
     <Smooth radius={8}><aside className="debug-inspector" aria-label="检查器" data-console={view === '控制台'} data-placement={placement}
@@ -1652,6 +1859,8 @@ export function Component() {
       <Console logs={logs} clearLogs={() => setLogs((previous) => previous.filter((entry) => entry.device && entry.device !== device.id))}
         hidden={view !== '控制台'} />
       {project && <Sources title={project.title} scene={scene?.id ?? ''} revision={sourceRevision}
+        roots={sourceRoots} target={sourceTarget}
+        onTargetConsumed={(target) => setSourceTarget((current) => current === target ? undefined : current)}
         hidden={view !== '源代码' || !inspectorOpen} />}
       <ResourcesPanel hidden={view !== '资源' || !inspectorOpen} revision={sourceRevision} device={device}
         scene={scene?.id} build={project?.publishedBuildId} ready={hasPreview && !!project}

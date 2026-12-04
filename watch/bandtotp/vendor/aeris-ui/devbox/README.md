@@ -91,6 +91,16 @@ aeris_ui::devbox_app!(browser::start);
 工具栏的「重载全部设备」使用最近一次构建重载所有预览。「重新构建全部设备」会构建一次共享的 WASM，成功后更新所有预览。热重载开启时保留各设备的页面和操作状态，关闭时重新启动各预览。设置里的「重载」只作用于当前设备，「重新构建」和「清理构建缓存」都会排队构建。清理操作会先移除当前项目的 DevBox Cargo 和 LVGL 编译缓存，期间可以继续使用当前预览。浏览器整页刷新会重新启动预览应用，Agent 保持自己的重载行为。
 
 图层面板自动识别 DevBox 背景快照生成的模糊，包括对话框和 ConfirmationOverlay。自定义组件使用自己的模糊绘制逻辑时，可在 DevBox 构建中调用 `aeris_ui::devbox::set_backdrop_blur(object, radius_px)`，报告该对象的实际模糊半径（设备像素）。传入 0 可清除标记。
+### 构建与运行诊断
+
+构建失败时，工作台自动打开诊断弹窗，并保留最近一次成功发布的预览。每次失败构建只自动展示一次，关闭后可从底部的「查看详情」再次打开。构建警告可从工具栏进入，成功构建也会更新警告列表。运行错误随设备切换显示，在该设备的新预览确认可运行后清除旧错误。弹窗最多显示每次构建的 20 条错误和 50 条警告。
+
+弹窗顶部显示项目名称和已解析的 Canopus SDK、Aeris UI 版本。卡片底部显示编译器建议的修改位置和内容，常见诊断也会提供修复方向。
+
+「在源代码中查看」会定位到应用包或本地路径依赖的对应行。Git 与 registry 依赖的诊断仍会显示文件位置。弹窗中使用 Tab 导航、方向键切换标签或分页、Esc 关闭，关闭后即可继续操作预览和检查器。
+
+服务断开时工作台保留已加载的预览，暂停构建和重载操作，并尝试连接原地址。同一地址恢复后会同步构建状态和临时设置。Agent 重启后若分配了新端口，请打开终端给出的新地址。
+
 
 ## 资源面板
 
@@ -171,4 +181,4 @@ node devbox/cli.mjs agent serve --demo
 
 安装 Chromium 后，可用 `node --test devbox/agent.test.mjs` 验证 DemoMode 的 CLI、工作台开关和 MCP 接入。
 
-`node --test devbox/reload.test.mjs devbox/reload-workbench.test.mjs` 验证操作重放、存储隔离和浏览器工作台热更新。浏览器测试在临时目录构建 Gallery。
+`node --test devbox/diagnostics.test.mjs devbox/reload.test.mjs devbox/reload-workbench.test.mjs` 验证诊断解析、操作重放、存储隔离、热更新和断线恢复。浏览器测试在临时目录构建 Gallery。

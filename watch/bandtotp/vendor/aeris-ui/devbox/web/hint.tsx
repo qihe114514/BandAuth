@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { GlassSurface } from './glass';
 import { Smooth } from './smooth';
 
 export function Hint({ label, keys, children, hidden, className }: {
@@ -7,7 +8,6 @@ export function Hint({ label, keys, children, hidden, className }: {
 }) {
   const host = useRef<HTMLSpanElement>(null);
   const tooltip = useRef<HTMLSpanElement>(null);
-  const shadowId = useId();
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState({ top: 0, x: 0 });
   const [placement, setPlacement] = useState({ center: 0, arrowLeft: 0 });
@@ -49,47 +49,16 @@ export function Hint({ label, keys, children, hidden, className }: {
       window.removeEventListener('scroll', hide, true);
     };
   }, [open]);
-  const shapeId = shadowId + '-shape';
-  const shape = { clipPath: `url("#${shapeId}")` };
   return <span className="debug-tooltip-host" ref={host}
     onMouseEnter={show} onMouseLeave={hide} onFocusCapture={show} onBlurCapture={hide}>
     {children}
     {open && !hidden && createPortal(
       <span ref={tooltip} className={className ? 'debug-tooltip ' + className : 'debug-tooltip'} style={{ top: anchor.top, left: placement.center }} role="tooltip">
-        <svg className="debug-tooltip-filter" width="100%" height="100%" aria-hidden="true">
-          <defs>
-            <clipPath id={shapeId}>
-              <rect y={7.75} width="100%" height={28.25} rx={8} />
-              <path transform={`translate(${placement.arrowLeft} 0)`}
-                d="M0 8c3 0 6-5 9-7.35a3.1 3.1 0 0 1 4 0C16 3 19 8 22 8v.25H0Z" />
-            </clipPath>
-            <filter id={shadowId} colorInterpolationFilters="sRGB">
-              {/* Normalize the translucent fill before drawing edge highlights. */}
-              <feComponentTransfer in="SourceAlpha" result="silhouette">
-                <feFuncA type="linear" slope={4} />
-              </feComponentTransfer>
-              {([{ dy: -1, blur: 1, opacity: .1 }, { dy: 1, blur: 1, opacity: .3 }, { dy: 1, blur: 3, opacity: .1 }]).map(
-                ({ dy, blur, opacity }, index) => <Fragment key={index}>
-                  <feOffset in="silhouette" dy={dy} result="offset" />
-                  <feGaussianBlur in="offset" stdDeviation={blur / 2} result="blurred" />
-                  <feComposite in="silhouette" in2="blurred" operator="out" result="edge" />
-                  <feFlood floodColor="white" floodOpacity={opacity} result="highlight" />
-                  <feComposite in="highlight" in2="edge" operator="in" result={`shadow${index}`} />
-                </Fragment>,
-              )}
-              <feMerge>
-                <feMergeNode in="SourceGraphic" />
-                <feMergeNode in="shadow2" />
-                <feMergeNode in="shadow1" />
-                <feMergeNode in="shadow0" />
-              </feMerge>
-            </filter>
-          </defs>
-        </svg>
-        <span className="debug-tooltip-glass" aria-hidden="true" style={shape} />
-        <span className="debug-tooltip-surface" aria-hidden="true" style={{ filter: `url("#${shadowId}")` }}>
-          <span className="debug-tooltip-fill" style={shape} />
-        </span>
+        <GlassSurface className="debug-tooltip-material" clip={<>
+          <rect y={7.75} width="100%" height={28.25} rx={8} />
+          <path transform={`translate(${placement.arrowLeft} 0)`}
+            d="M0 8c3 0 6-5 9-7.35a3.1 3.1 0 0 1 4 0C16 3 19 8 22 8v.25H0Z" />
+        </>} />
         <Smooth radius={8}><span className="debug-tooltip-body" data-shortcut={!!keys}>
           <span className="debug-tooltip-label">{label}</span>
           {keys && <span className="debug-tooltip-keys">{keys}</span>}

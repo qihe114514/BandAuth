@@ -64,6 +64,16 @@ pub use typography::TextSize;
 ))]
 pub mod device;
 
+#[cfg(any(
+    test,
+    all(
+        any(feature = "band-10-pro", feature = "band-11", feature = "redmi-watch-6"),
+        not(target_arch = "wasm32")
+    ),
+    all(feature = "devbox", target_os = "emscripten")
+))]
+mod route_motion;
+
 #[cfg(all(feature = "devbox", target_os = "emscripten"))]
 pub mod devbox;
 

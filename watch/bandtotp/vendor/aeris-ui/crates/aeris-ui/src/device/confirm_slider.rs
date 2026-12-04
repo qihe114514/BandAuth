@@ -228,7 +228,15 @@ impl SliderDialog {
     /// # Safety
     /// The parent must remain valid while the dialog is in use. Call on the UI thread.
     pub unsafe fn new(parent: Obj, on_drag: LvxEventCallback) -> Option<Self> {
-        if parent.is_null() || !super::is_band_11() {
+        unsafe { Self::new_in_layer(parent, parent, on_drag) }
+    }
+
+    /// Mounts the dialog in an overlay layer and captures the full page behind it.
+    ///
+    /// # Safety
+    /// Both objects must remain live while the dialog is in use. Call on the UI thread.
+    pub unsafe fn new_in_layer(root: Obj, parent: Obj, on_drag: LvxEventCallback) -> Option<Self> {
+        if root.is_null() || parent.is_null() || !super::is_band_11() {
             return None;
         }
         unsafe {
@@ -242,7 +250,7 @@ impl SliderDialog {
             lv::inspect_name(layers.surface, c"AerisUI.ConfirmSliderDialog");
             dialog::bind_dismiss(layers, slider.caption);
             Some(Self {
-                root: parent,
+                root,
                 layers,
                 slider,
             })

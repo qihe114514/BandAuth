@@ -1,114 +1,100 @@
-use std::{cell::Cell, ptr::null_mut};
+use core::ptr::{addr_of_mut, null_mut};
 
-use aeris_ui::device::{anim, assets, dialog, lv::Obj, page};
-use canopus_target_private::{
-    lvx_object_delete, lvx_set_hidden, lvx_timer_create, lvx_timer_delete,
+use aeris_ui::device::{self, assets, lv::Obj, router::SystemRoutes};
+use canopus_target_private::lvx_set_hidden;
+
+use crate::{
+    confirmation_demo,
+    navigation::{Pages, HOME, INPUTS, INPUTS_MODE},
 };
 
-use crate::{confirmation_demo, gallery, inputs};
-
-#[derive(Clone, Copy)]
-struct Pages {
-    host: Obj,
-    gallery: Obj,
-    inputs: Obj,
-}
-
-thread_local! {
-    static PAGES: Cell<Pages> = const { Cell::new(Pages {
-        host: null_mut(), gallery: null_mut(), inputs: null_mut(),
-    }) };
-    static NAVIGATING: Cell<bool> = const { Cell::new(false) };
-}
+static mut HOME_PAGE: Pages = Pages::new();
+static mut INPUTS_PAGE: Pages = Pages::new();
+static mut HOST: Obj = null_mut();
 
 pub fn start(host: Obj) -> bool {
     if !assets::ensure_files(confirmation_demo::ASSETS) {
         return false;
     }
     unsafe {
-        let container = page::screen_in(host, aeris_ui::device::display_profile().viewport);
-        if container.is_null() {
-            return false;
-        }
-        if gallery::create(container) != 0 {
-            lvx_object_delete(container);
-            return false;
-        }
-        PAGES.set(Pages {
+        HOST = host;
+        Pages::mount(
+            addr_of_mut!(HOME_PAGE),
             host,
-            gallery: container,
-            inputs: null_mut(),
-        });
+            device::display_profile().viewport,
+            HOME,
+            Some(system_routes()),
+        )
+        .is_ok()
     }
-    true
 }
 
 pub extern "C" fn open_inputs(_: Obj) {
-    queue_navigation(show_inputs);
+    unsafe {
+        let _ = (&mut *addr_of_mut!(HOME_PAGE)).push(INPUTS, INPUTS_MODE);
+    }
 }
 
-pub extern "C" fn close_inputs(_: Obj) {
-    queue_navigation(show_gallery);
-}
-
-pub extern "C" fn close_gallery(event: Obj) {
-    dialog::dismiss(event);
+pub extern "C" fn back(_: Obj) {
+    unsafe {
+        let system_page = &mut *addr_of_mut!(INPUTS_PAGE);
+        let active = if system_page.root().is_null() {
+            &mut *addr_of_mut!(HOME_PAGE)
+        } else {
+            system_page
+        };
+        let _ = active.pop();
+    }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn aeris_devbox_back() {
-    close_inputs(null_mut());
+    back(null_mut());
 }
 
-fn queue_navigation(callback: extern "C" fn(Obj)) {
-    if NAVIGATING.replace(true) {
-        return;
-    }
-    if unsafe { lvx_timer_create(callback, 1, null_mut()) }.is_null() {
-        NAVIGATING.set(false);
+fn system_routes() -> SystemRoutes {
+    SystemRoutes {
+        context: null_mut(),
+        push: show_inputs,
+        pop: show_home,
     }
 }
 
-extern "C" fn show_inputs(timer: Obj) {
-    unsafe { lvx_timer_delete(timer) };
-    NAVIGATING.set(false);
-    let mut pages = PAGES.get();
-    if !pages.inputs.is_null() {
-        return;
+// DevBox preserves its simulated page stack. Firmware drives the system
+// transition when this example is built for a watch.
+unsafe fn show_inputs(_: Obj, route: u16) -> i32 {
+    if route != INPUTS.id {
+        return -1;
     }
     unsafe {
-        let container = page::screen_in(pages.host, aeris_ui::device::display_profile().viewport);
-        if container.is_null() {
-            return;
+        if Pages::mount(
+            addr_of_mut!(INPUTS_PAGE),
+            HOST,
+            device::display_profile().viewport,
+            INPUTS,
+            Some(system_routes()),
+        )
+        .is_err()
+        {
+            return -1;
         }
-        if inputs::create(container, close_inputs) != 0 {
-            lvx_object_delete(container);
-            return;
-        }
-        anim::settle();
-        dialog::hide_confirm();
-        gallery::pause();
-        lvx_set_hidden(pages.gallery, 1);
-        pages.inputs = container;
-        PAGES.set(pages);
+        let home = &mut *addr_of_mut!(HOME_PAGE);
+        home.pause();
+        lvx_set_hidden(home.root(), 1);
     }
+    0
 }
 
-extern "C" fn show_gallery(timer: Obj) {
-    unsafe { lvx_timer_delete(timer) };
-    NAVIGATING.set(false);
-    let mut pages = PAGES.get();
-    if pages.inputs.is_null() {
-        close_gallery(null_mut());
-        return;
-    }
+unsafe fn show_home(_: Obj) -> i32 {
     unsafe {
-        anim::settle();
-        inputs::pause();
-        inputs::destroy();
-        lvx_object_delete(pages.inputs);
-        lvx_set_hidden(pages.gallery, 0);
+        let inputs = &mut *addr_of_mut!(INPUTS_PAGE);
+        if inputs.root().is_null() {
+            return -1;
+        }
+        inputs.destroy();
+        let home = &mut *addr_of_mut!(HOME_PAGE);
+        lvx_set_hidden(home.root(), 0);
+        home.resume();
     }
-    pages.inputs = null_mut();
-    PAGES.set(pages);
+    0
 }

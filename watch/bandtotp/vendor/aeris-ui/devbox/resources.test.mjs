@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { decodeBitmap, encodeBitmap, packBitmap, unpackBitmap } from './web/resources/bitmap.ts';
-import { decodeFont, encodeFont, fontRepertoire } from './web/resources/font.ts';
+import { decodeFont, encodeFont, fontCodePoints, fontRepertoire, rasterFont, repertoires } from './web/resources/font.ts';
 import { contrastContours, contrastRatio, hueOf } from './web/resources/contrast.ts';
 import { patchThemeConfig, readThemeConfig, saveThemeConfig } from './native/theme-config.mjs';
 
@@ -43,6 +43,20 @@ test('Aeris A8 preserves signed glyph offsets and can identify existing characte
     assert.deepEqual(Buffer.from(encodeFont(font)), bytes);
     assert.throws(() => decodeFont(bytes.subarray(0, -1), repertoire), /字符集/);
   }
+});
+
+test('source font coverage keeps characters outside the export repertoire and skips unmapped glyphs', () => {
+  const font = readFileSync(new URL('../crates/aeris-ui/fonts/LinovalSansAeris-RoundedTitle650.ttf', import.meta.url));
+  const coverage = fontCodePoints(Uint8Array.from(font).buffer);
+  assert.ok(Array.from(repertoires.title).every((char) => coverage.has(char.codePointAt(0))));
+  assert.ok(coverage.has(0x0030));
+  assert.ok(!coverage.has(0x0041));
+  assert.throws(() => rasterFont('UnusedFont', coverage, 28, 'latin'), /字体缺少字符/);
+
+  // One format 12 group whose first code point maps to .notdef.
+  const cmap = Buffer.from('000000010003000a0000000c000c00000000001c0000000000000001000200000002000200000000', 'hex');
+  const sfnt = Buffer.from('000100000001000000000000636d6170000000000000001c00000028', 'hex');
+  assert.deepEqual([...fontCodePoints(Uint8Array.from(Buffer.concat([sfnt, cmap])).buffer)], [0x20001, 0x20002]);
 });
 
 test('theme TOML updates preserve comments, extra keys and the file’s table style', () => {
