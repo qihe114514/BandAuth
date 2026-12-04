@@ -489,12 +489,6 @@ extern "C" fn publish(ctx: *const ContextV1, stage: u32) -> i32 {
                 (*page).on_ui_destroy = destroy as *const () as Obj;
             }
             let pages = [page.cast::<c_void>()];
-            if !assets::ensure_files(&[(
-                "launcher-icon-v2.bin",
-                include_bytes!("../assets/launcher-icon-v2.bin.lz4"),
-            )]) {
-                return -5;
-            }
             let entry = AppEntryV1 {
                 struct_size: size_of::<AppEntryV1>() as u32,
                 label: APP_NAME.as_ptr(),

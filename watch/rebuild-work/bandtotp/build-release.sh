@@ -32,7 +32,8 @@ trap 'rm -rf -- "$prepared" "$candidate"; rm -f -- "$staged"' EXIT
 
 cargo run --quiet --locked --manifest-path "$aeris_root/Cargo.toml" -p aeris-theme-build -- \
   package "$target" "$app_root/aeris.config.toml" "$manifest" "$staged" "$prepared" \
-  "$app_root/aeris-bitmaps.toml" "$app_root/pack-bitmaps.mjs" assets/bandtotp-mark-large.bin
+  "$app_root/aeris-bitmaps.toml" "$app_root/pack-bitmaps.mjs" \
+  assets/bandtotp-mark-large.bin assets/launcher-icon-v2.bin
 AERIS_PACKED_RESOURCES=1 AERIS_PACKAGED_BITMAPS=1 AERIS_COMPILED_THEME="$prepared/aeris_theme.rs" \
   "$canopus_cli" package --build --manifest "$staged" --output "$candidate/release.canopus"
 "$canopus_cli" package verify "$candidate/release.canopus"
