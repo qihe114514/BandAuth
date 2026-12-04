@@ -26,6 +26,7 @@ use crate::{
 
 const TICK_MS: u32 = 250;
 const APP_NAME: &core::ffi::CStr = c"BandAuth";
+const LAUNCHER_ICON: &str = "launcher-mark.bin";
 
 struct Clock {
     last: Option<u32>,
@@ -488,19 +489,15 @@ extern "C" fn publish(ctx: *const ContextV1, stage: u32) -> i32 {
                 (*page).on_ui_destroy = destroy as *const () as Obj;
             }
             let pages = [page.cast::<c_void>()];
+            // The launcher reads the real data directory. Canopus FS reads can
+            // also see bundled resources, so use a name unique to the local copy.
             let mut icon_path = [0; 96];
-            let icon = if assets::ensure_files(&[(
-                "bandtotp-mark-large.bin",
+            let icon_ready = assets::ensure_files(&[(
+                LAUNCHER_ICON,
                 include_bytes!("../assets/bandtotp-mark-large.bin.lz4"),
-            )]) {
-                match fs::resolve_data_path(
-                    ctx.cast(),
-                    "bandtotp-mark-large.bin",
-                    &mut icon_path[..95],
-                ) {
-                    Ok(_) => icon_path.as_ptr().cast(),
-                    Err(_) => null(),
-                }
+            )]) && fs::resolve_data_path(ctx.cast(), LAUNCHER_ICON, &mut icon_path[..95]).is_ok();
+            let icon = if icon_ready {
+                icon_path.as_ptr().cast()
             } else {
                 null()
             };

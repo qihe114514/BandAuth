@@ -2,7 +2,8 @@ use aeris_ui::device::{anim, font, progress_ring::Ring, round_button};
 
 use super::{
     assets, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_align,
-    lvx_object_clear_flag, lvx_object_move_to_index, mount_detail_ring, mount_surface, set_label,
+    lvx_object_clear_flag, lvx_object_delete, lvx_object_move_to_index, mount_detail_ring,
+    mount_surface, set_label,
     Callback, Color, DetailLabels, Font, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect,
     ScreenActions, Slider, Viewport, DELETE_ICON, DETAIL_RING_SIZE, HEADER_HEIGHT, HEADER_WIDTH,
     INFO_ICON, NO_CODE, ROW_GAP, TEXT_ALIGN,
@@ -254,6 +255,7 @@ fn mount_footer_action(
             (bounds.h - ACTION_ICON_SIZE) / 2,
         );
         if skin.is_null() || glyph.is_null() {
+            lvx_object_delete(button);
             return None;
         }
         for child in [skin, glyph] {

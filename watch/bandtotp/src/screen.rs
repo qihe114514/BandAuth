@@ -119,11 +119,12 @@ pub struct Screen {
     home: Obj,
     list: Obj,
     overlay: dialog::Layers,
-    detail: Obj,
-    delete: Obj,
+    detail: Option<(Obj, DetailLabels, Ring)>,
+    delete: Option<(Obj, Slider)>,
     about: Obj,
     shared_header: Option<(Obj, Obj)>,
     about_scroll: Obj,
+    about_button_ready: bool,
     build_info: Obj,
     delete_open: bool,
     list_area: Rect,
@@ -133,20 +134,13 @@ pub struct Screen {
     band11: bool,
     row_codes: [RowCode; MAX_ENTRIES],
     notice: Obj,
-    detail_brand: Obj,
-    detail_account: Obj,
-    detail_code: Obj,
     pro_code_size: Option<i32>,
-    detail_message: Obj,
     delete_failed: bool,
-    progress: edge::Progress,
-    detail_ring: Ring,
-    slider: Slider,
+    progress: Option<edge::Progress>,
     revision: u32,
     detail_index: Option<usize>,
     view: View,
-    on_select: Callback,
-    on_about: Callback,
+    actions: ScreenActions,
     detail_second: Option<u64>,
 }
 
@@ -183,9 +177,6 @@ impl Screen {
         let safe = viewport.content();
         let main = mount_surface(root, viewport)?;
         let home = mount_surface(main, viewport)?;
-        let (about, about_scroll) =
-            info::mount_about(root, viewport, actions.on_back, actions.on_build_info)?;
-        let build_info = info::mount_build_info(root, viewport, actions.on_back)?;
         let band11 = viewport == DisplayProfile::BAND_11.viewport;
         let navigation = NavigationLayout::new(viewport);
         let list_area = viewport.vertical_content();
@@ -198,17 +189,6 @@ impl Screen {
         };
         let list_inset = header_bottom + ROW_GAP;
         let overlay = unsafe { dialog::layers_for_viewport(root, viewport) }?;
-        let (detail, labels, detail_ring, delete, slider) = if band11 {
-            let (detail, labels, ring) = band11::mount_detail(overlay.content, viewport, actions)?;
-            let (delete, slider) = band11::mount_delete(overlay.content, viewport, actions)?;
-            (detail, labels, ring, delete, slider)
-        } else {
-            let (detail, labels, ring) =
-                Self::mount_ring_detail(overlay.content, viewport, actions)?;
-            let (delete, slider) = Self::mount_legacy_delete(overlay.content, viewport, actions)?;
-            (detail, labels, ring, delete, slider)
-        };
-
         let notice = unsafe {
             lv::label(
                 home,
@@ -231,23 +211,24 @@ impl Screen {
             } else {
                 let header = mount_navigation(root, navigation, actions)?;
                 // Aeris builds three backdrop images before the interactive header controls.
-                let glow = info::mount_glow(header, viewport, 3)?;
+                let glow = info::mount_glow(header, viewport, 3).unwrap_or(NULL);
                 shared_header = Some((header, glow));
             }
         }
-        let progress = edge::Progress::mount(home, viewport)?;
+        let progress = edge::Progress::mount(home, viewport);
         let screen = Self {
             root,
             main,
             home,
             list: NULL,
             overlay,
-            detail,
-            delete,
-            about,
+            detail: None,
+            delete: None,
+            about: NULL,
             shared_header,
-            about_scroll,
-            build_info,
+            about_scroll: NULL,
+            about_button_ready: !band11,
+            build_info: NULL,
             delete_open: false,
             list_area,
             list_inset,
@@ -262,20 +243,13 @@ impl Screen {
             band11,
             row_codes: [RowCode::EMPTY; MAX_ENTRIES],
             notice,
-            detail_brand: labels.brand,
-            detail_account: labels.account,
-            detail_code: labels.code,
             pro_code_size: (viewport == Viewport::BAND_10_PRO).then_some(PRO_CODE_SIZE),
-            detail_message: labels.message,
             delete_failed: false,
             progress,
-            detail_ring,
-            slider,
             revision: u32::MAX,
             detail_index: None,
             view: View::List,
-            on_select: actions.on_select,
-            on_about: actions.on_about,
+            actions,
             detail_second: None,
         };
         screen.show_current_page();
@@ -462,11 +436,20 @@ impl Screen {
         set_label(self.notice, message);
         unsafe { lvx_set_hidden(self.notice, u32::from(!vault.is_empty() && !storage_error)) };
         if self.view == View::List {
-            self.progress.set(
-                vault
-                    .first()
-                    .map_or(0, |entry| progress_steps(entry.period, unix_ms)),
-            );
+            if !self.about_button_ready {
+                let row_pitch = self.row_height + ROW_GAP;
+                self.about_button_ready = band11::mount_list_about(
+                    self.list,
+                    self.list_area.w,
+                    vault.len().max(1) as i32 * row_pitch,
+                    self.actions.on_about,
+                )
+                .is_some();
+            }
+            if let Some(progress) = &mut self.progress {
+                let steps = vault.first().map_or(0, |entry| progress_steps(entry.period, unix_ms));
+                progress.set(steps);
+            }
             for (row, entry) in self.row_codes.iter_mut().zip(vault.iter()) {
                 row.update(entry, unix_ms.map(|millis| millis / 1_000));
             }
@@ -484,25 +467,45 @@ impl Screen {
         if second != self.detail_second {
             self.paint_detail(entry, second);
         }
-        self.detail_ring.set(progress_steps(entry.period, unix_ms));
+        if let Some((_, _, ring)) = &mut self.detail {
+            ring.set(progress_steps(entry.period, unix_ms));
+        }
         self.detail_second = second;
     }
 
     pub fn open_entry(&mut self, index: usize, entry: &Entry) -> bool {
+        if self.detail.is_none() {
+            let viewport = device::display_profile().viewport;
+            self.detail = mount_subpage(self.overlay.content, viewport, |parent| {
+                if self.band11 {
+                    band11::mount_detail(parent, viewport, self.actions)
+                } else {
+                    Self::mount_ring_detail(parent, viewport, self.actions)
+                }
+                .map(|(_, labels, ring)| (labels, ring))
+            })
+            .map(|(surface, (labels, ring))| (surface, labels, ring));
+        }
+        let Some((_, labels, ring)) = &mut self.detail else {
+            return false;
+        };
         self.view = View::Detail;
         self.detail_index = Some(index);
         self.detail_second = None;
         self.delete_failed = false;
         let company = brand::lookup(entry.issuer.as_str());
-        set_label(self.detail_brand, display_issuer(entry, company.mark));
-        set_label(self.detail_account, entry.account.as_str());
+        set_label(labels.brand, display_issuer(entry, company.mark));
+        set_label(labels.account, entry.account.as_str());
+        ring.set(0);
         self.paint_detail(entry, None);
-        self.detail_ring.set(0);
         self.show_current_page();
         true
     }
 
     fn paint_detail(&mut self, entry: &Entry, second: Option<u64>) {
+        let Some((_, labels, _)) = &self.detail else {
+            return;
+        };
         let code = second.map(|now| entry.code(now));
         let (value, status) = match code.as_ref() {
             Some(Ok(code)) => (code.as_str(), ""),
@@ -518,7 +521,7 @@ impl Screen {
             };
             if size != *current_size {
                 lv::text_px(
-                    self.detail_code,
+                    labels.code,
                     PRO_CODE_WIDTH,
                     PRO_CODE_HEIGHT,
                     2,
@@ -531,9 +534,9 @@ impl Screen {
                 display = "-";
             }
         }
-        set_label(self.detail_code, display);
+        set_label(labels.code, display);
         set_label(
-            self.detail_message,
+            labels.message,
             if self.delete_failed {
                 "本地删除失败，请重试"
             } else {
@@ -543,6 +546,19 @@ impl Screen {
     }
 
     pub fn open_about(&mut self) {
+        if self.about.is_null() {
+            let viewport = device::display_profile().viewport;
+            let Some((surface, scroll)) = mount_subpage(self.root, viewport, |parent| {
+                info::mount_about(parent, viewport, self.actions.on_back, self.actions.on_build_info)
+                    .map(|(_, scroll)| scroll)
+            }) else {
+                return;
+            };
+            // Keep the shared title bar and overlay above the About page.
+            unsafe { lvx_object_move_to_index(surface, 1) };
+            self.about = surface;
+            self.about_scroll = scroll;
+        }
         let from_home = self.view == View::List;
         self.view = View::About;
         self.detail_index = None;
@@ -556,10 +572,20 @@ impl Screen {
     }
 
     pub fn open_build_info(&mut self) {
-        if self.view == View::About {
-            self.view = View::BuildInfo;
-            self.show_current_page();
+        if self.view != View::About {
+            return;
         }
+        if self.build_info.is_null() {
+            let viewport = device::display_profile().viewport;
+            let Some((surface, _)) = mount_subpage(self.root, viewport, |parent| {
+                info::mount_build_info(parent, viewport, self.actions.on_back)
+            }) else {
+                return;
+            };
+            self.build_info = surface;
+        }
+        self.view = View::BuildInfo;
+        self.show_current_page();
     }
 
     pub fn back(&mut self) -> bool {
@@ -588,19 +614,35 @@ impl Screen {
     }
 
     pub fn request_delete(&mut self) {
-        if self.view == View::Detail {
+        if self.view != View::Detail {
+            return;
+        }
+        if self.delete.is_none() {
+            let viewport = device::display_profile().viewport;
+            self.delete = mount_subpage(self.overlay.content, viewport, |parent| {
+                if self.band11 {
+                    band11::mount_delete(parent, viewport, self.actions)
+                } else {
+                    Self::mount_legacy_delete(parent, viewport, self.actions)
+                }
+                .map(|(_, slider)| slider)
+            });
+        }
+        if self.delete.is_some() {
             self.delete_open = true;
             self.show_current_page();
         }
     }
 
     pub fn drag_delete(&mut self, event: Obj) -> bool {
-        self.delete_open && self.slider.drag(event)
+        self.delete_open && self.delete.as_mut().is_some_and(|(_, slider)| slider.drag(event))
     }
 
     pub fn cancel_delete(&mut self) {
         self.delete_open = false;
-        self.slider.reset();
+        if let Some((_, slider)) = &mut self.delete {
+            slider.reset();
+        }
         self.show_current_page();
     }
 
@@ -612,7 +654,9 @@ impl Screen {
     pub fn delete_failed(&mut self) {
         self.cancel_delete();
         self.delete_failed = true;
-        set_label(self.detail_message, "本地删除失败，请重试");
+        if let Some((_, labels, _)) = &self.detail {
+            set_label(labels.message, "本地删除失败，请重试");
+        }
     }
 
     pub fn remove(&self) {
@@ -642,7 +686,9 @@ impl Screen {
                         View::List | View::Detail | View::About
                     )),
                 );
-                lvx_set_hidden(glow, u32::from(self.view != View::About));
+                if !glow.is_null() {
+                    lvx_set_hidden(glow, u32::from(self.view != View::About));
+                }
             }
         }
         let current = match self.view {
@@ -651,12 +697,16 @@ impl Screen {
             View::BuildInfo => self.build_info,
         };
         for page in [self.main, self.about, self.build_info] {
-            unsafe { lvx_set_hidden(page, u32::from(page != current)) };
+            if !page.is_null() {
+                unsafe { lvx_set_hidden(page, u32::from(page != current)) };
+            }
         }
         if self.view == View::Detail {
-            unsafe {
-                lvx_set_hidden(self.detail, u32::from(self.delete_open));
-                lvx_set_hidden(self.delete, u32::from(!self.delete_open));
+            if let Some((surface, _, _)) = &self.detail {
+                unsafe { lvx_set_hidden(*surface, u32::from(self.delete_open)) };
+            }
+            if let Some((surface, _)) = &self.delete {
+                unsafe { lvx_set_hidden(*surface, u32::from(!self.delete_open)) };
             }
             if !dialog::is_active(self.overlay) {
                 dialog::open_fade(self.root, self.overlay);
@@ -694,20 +744,9 @@ impl Screen {
                 return false;
             };
             self.row_codes[index].label = code;
-            lv::bind(card, self.on_select, index);
+            lv::bind(card, self.actions.on_select, index);
         }
-        if self.band11
-            && band11::mount_list_about(
-                list,
-                self.list_area.w,
-                vault.len().max(1) as i32 * row_pitch,
-                self.on_about,
-            )
-            .is_none()
-        {
-            unsafe { lvx_object_delete(list) };
-            return false;
-        }
+        self.about_button_ready = !self.band11;
         self.list = list;
         self.revision = revision;
         true
@@ -740,6 +779,21 @@ impl NavigationLayout {
 fn mount_surface(root: Obj, viewport: Viewport) -> Option<Obj> {
     let surface = unsafe { page::screen_in(root, viewport) };
     (!surface.is_null()).then_some(surface)
+}
+
+// Own partially built widgets so failed mounts can be retried on the next tap.
+fn mount_subpage<T>(
+    parent: Obj,
+    viewport: Viewport,
+    mount: impl FnOnce(Obj) -> Option<T>,
+) -> Option<(Obj, T)> {
+    let surface = mount_surface(parent, viewport)?;
+    lv::style(surface, lv::BG_OPA, 0);
+    let result = mount(surface);
+    if result.is_none() {
+        unsafe { lvx_object_delete(surface) };
+    }
+    result.map(|value| (surface, value))
 }
 
 fn mount_detail_ring(parent: Obj, x: i32, y: i32) -> Option<Ring> {
