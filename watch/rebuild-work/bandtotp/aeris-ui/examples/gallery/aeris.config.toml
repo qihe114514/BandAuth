@@ -1,0 +1,18 @@
+[theme]
+button_style = "glass"
+accent_button_tone = "default"
+
+[theme.colors]
+accent = "#0091FF"
+
+[devbox]
+title = "Aeris UI Gallery"
+manifest = "Cargo.toml"
+features = ["devbox"]
+hot_reload = true
+auto_refresh = true
+agent_cli = false
+mcp = false
+devices = ["xiaomi-band-10-pro-3.101.043", "xiaomi-band-11-4.100.155", "redmi-watch"]
+source = "src/gallery.rs"
+watch = ["assets"]

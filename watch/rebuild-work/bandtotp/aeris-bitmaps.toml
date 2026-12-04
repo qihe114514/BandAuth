@@ -1,0 +1,37 @@
+common = [
+    "button-secondary-center.bin",
+    "button-secondary-left.bin",
+    "button-secondary-right.bin",
+    "header-background.bin:Background",
+    "timer-detail-track.bin",
+    "timer-ring-detail-0.bin:Default",
+    "timer-ring-detail-1.bin:Default",
+    "timer-ring-detail-2.bin:Default",
+    "timer-ring-detail-3.bin:Default",
+    "timer-ring-detail-start.bin:Default",
+    "timer-ring-detail-ends-0.bin:Default",
+    "timer-ring-detail-ends-1.bin:Default",
+]
+
+[targets]
+"xiaomi-band-10-pro-3.101.043" = [
+    "header-left.bin:Background",
+    "header-right.bin:Background",
+    "header-icon-back.bin",
+    "header-icon-x.bin",
+    "round-standard-glass-neutral-v2.bin",
+    "round-standard-glass-accent-v2.bin:Default",
+    "stop-slider-fore.bin:Default",
+]
+"xiaomi-band-11-4.100.179" = [
+    "header-background.bin",
+    "footer-background.bin:Background",
+    "header-icon-x.bin:NeutralButton",
+    "header-icon-x.bin:FixedGray",
+    "round-back-edge.bin:NeutralButton",
+    "round-top-glass-neutral-v2.bin",
+    "round-bottom-glass-neutral-v2.bin",
+    "round-bottom-glass-accent-v2.bin:Default",
+    "band11-slide-arrow.bin:Button",
+    "band11-slide-glass.bin:Default",
+]

@@ -1,0 +1,39 @@
+[package]
+name = "aeris-gallery-device"
+description = "Aeris UI Gallery for Canopus"
+version = "0.2.2"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+default = []
+device = []
+devbox = ["aeris-ui/devbox", "aeris-ui/gallery-assets"]
+target-xiaomi-band-10-pro-3-101-043 = [
+  "device",
+  "dep:canopus-target-private",
+  "canopus-target-private/target-xiaomi-band-10-pro-3-101-043",
+  "aeris-ui/gallery",
+]
+target-redmi-watch-6-3-100-043 = [
+  "device",
+  "aeris-ui/redmi-watch-6",
+  "aeris-ui/gallery-assets",
+]
+
+[build-dependencies]
+toml = "0.5.11"
+
+[dependencies]
+aeris-ui = { path = "../../crates/aeris-ui" }
+
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+canopus-abi = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746" }
+canopus-runtime = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746" }
+canopus-target-private = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true, default-features = false }
+
+# Canopus 独立构建项目。
+[workspace]
