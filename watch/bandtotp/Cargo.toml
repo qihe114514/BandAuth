@@ -1,0 +1,46 @@
+[package]
+name = "bandauth"
+version = "1.0.13"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+default = []
+device = ["dep:aeris-ui", "dep:canopus-abi", "dep:canopus-runtime", "dep:canopus-target-private"]
+target-xiaomi-band-10-pro-3-101-043 = ["device", "aeris-ui/band-10-pro"]
+target-xiaomi-band-11-4-100-179 = ["device", "aeris-ui/band-11", "canopus-target-private/target-xiaomi-band-11-4-100-179"]
+devbox = ["dep:aeris-ui", "aeris-ui/devbox"]
+
+[dependencies]
+aeris-ui = { path = "vendor/aeris-ui/crates/aeris-ui", optional = true }
+bandtotp-core = { path = "../../core" }
+heapless = "0.8"
+
+[build-dependencies]
+toml = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+canopus-abi = { path = "vendor/canopus/crates/canopus-abi", optional = true }
+canopus-runtime = { path = "vendor/canopus/crates/canopus-runtime", optional = true }
+canopus-target-private = { path = "vendor/canopus/crates/canopus-target-private", optional = true, default-features = false }
+
+[dev-dependencies]
+canopus-abi = { path = "vendor/canopus/crates/canopus-abi" }
+
+[workspace]
+exclude = [
+    "vendor/aeris-ui/crates/aeris-ui",
+    "vendor/aeris-ui/crates/rolling-digits",
+    "vendor/canopus/crates/canopus-abi",
+    "vendor/canopus/crates/canopus-runtime",
+    "vendor/canopus/crates/canopus-target-generated",
+    "vendor/canopus/crates/canopus-target-private",
+]
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = "thin"
+codegen-units = 1

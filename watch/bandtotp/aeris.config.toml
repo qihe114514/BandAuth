@@ -1,0 +1,18 @@
+[theme]
+button_style = "glass"
+accent_button_tone = "default"
+
+[theme.colors]
+background = "#000000"
+primary_text = "#FFFFFF"
+secondary_text = "#C9B8B5"
+accent = "#FA709A"
+ring = "#FA709A"
+
+[devbox]
+title = "BandAuth"
+manifest = "Cargo.toml"
+features = ["devbox"]
+devices = ["xiaomi-band-10-pro-3.101.043", "xiaomi-band-11-4.100.155", "redmi-watch"]
+source = "src/screen.rs"
+watch = ["assets"]

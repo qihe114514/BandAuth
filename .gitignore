@@ -1,0 +1,11 @@
+**/target/
+**/build/
+**/node_modules/
+.DS_Store
+/watch/rebuild-work/
+.impeccable/
+.dsh/
+*.rpk
+*.apk
+*.elf
+*.wasm

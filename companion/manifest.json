@@ -1,0 +1,17 @@
+{
+  "name": "BandAuth 管理器",
+  "icon": "icon.png",
+  "version": "1.0.0",
+  "description": "管理 BandAuth 手环验证码与本地密钥",
+  "author": "其核",
+  "website": "https://abox.run/docs/canopus-dev",
+  "entry": "bandauth_manager.wasm",
+  "wasi_version": 3,
+  "api_level": 4,
+  "permissions": [
+    "device",
+    "canopusconnect.send",
+    "canopusconnect.listen"
+  ],
+  "additional_files": ["Lucide-ISC.md", "ATTRIBUTION.md"]
+}
