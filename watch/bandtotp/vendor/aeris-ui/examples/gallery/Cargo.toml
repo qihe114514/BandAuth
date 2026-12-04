@@ -31,9 +31,9 @@ toml = "0.5.11"
 aeris-ui = { path = "../../crates/aeris-ui" }
 
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
-canopus-abi = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746" }
-canopus-runtime = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746" }
-canopus-target-private = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true, default-features = false }
+canopus-abi = { path = "../../../canopus/crates/canopus-abi" }
+canopus-runtime = { path = "../../../canopus/crates/canopus-runtime" }
+canopus-target-private = { path = "../../../canopus/crates/canopus-target-private", optional = true, default-features = false }
 
 # Canopus 独立构建项目。
 [workspace]

@@ -22,15 +22,22 @@ heapless = "0.8"
 toml = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-canopus-abi = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true }
-canopus-runtime = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true }
-canopus-target-private = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true, default-features = false }
+canopus-abi = { path = "vendor/canopus/crates/canopus-abi", optional = true }
+canopus-runtime = { path = "vendor/canopus/crates/canopus-runtime", optional = true }
+canopus-target-private = { path = "vendor/canopus/crates/canopus-target-private", optional = true, default-features = false }
 
 [dev-dependencies]
-canopus-abi = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746" }
+canopus-abi = { path = "vendor/canopus/crates/canopus-abi" }
 
 [workspace]
-exclude = ["vendor/aeris-ui/crates/aeris-ui", "vendor/aeris-ui/crates/rolling-digits"]
+exclude = [
+    "vendor/aeris-ui/crates/aeris-ui",
+    "vendor/aeris-ui/crates/rolling-digits",
+    "vendor/canopus/crates/canopus-abi",
+    "vendor/canopus/crates/canopus-runtime",
+    "vendor/canopus/crates/canopus-target-generated",
+    "vendor/canopus/crates/canopus-target-private",
+]
 
 [profile.release]
 panic = "abort"

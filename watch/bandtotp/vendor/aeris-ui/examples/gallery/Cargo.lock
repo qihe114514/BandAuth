@@ -28,12 +28,10 @@ dependencies = [
 [[package]]
 name = "canopus-abi"
 version = "0.2.1"
-source = "git+https://github.com/AstralSightStudios/Canopus.git?rev=b12b70d35b74f7bfabb447517aa77afbc4dd2746#b12b70d35b74f7bfabb447517aa77afbc4dd2746"
 
 [[package]]
 name = "canopus-runtime"
 version = "0.2.1"
-source = "git+https://github.com/AstralSightStudios/Canopus.git?rev=b12b70d35b74f7bfabb447517aa77afbc4dd2746#b12b70d35b74f7bfabb447517aa77afbc4dd2746"
 dependencies = [
  "canopus-abi",
 ]
@@ -41,7 +39,6 @@ dependencies = [
 [[package]]
 name = "canopus-target-generated"
 version = "0.2.1"
-source = "git+https://github.com/AstralSightStudios/Canopus.git?rev=b12b70d35b74f7bfabb447517aa77afbc4dd2746#b12b70d35b74f7bfabb447517aa77afbc4dd2746"
 dependencies = [
  "canopus-abi",
 ]
@@ -49,7 +46,6 @@ dependencies = [
 [[package]]
 name = "canopus-target-private"
 version = "0.1.0"
-source = "git+https://github.com/AstralSightStudios/Canopus.git?rev=b12b70d35b74f7bfabb447517aa77afbc4dd2746#b12b70d35b74f7bfabb447517aa77afbc4dd2746"
 dependencies = [
  "canopus-target-generated",
 ]

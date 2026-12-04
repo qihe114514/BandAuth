@@ -44,7 +44,7 @@ rolling-digits = { path = "../rolling-digits", optional = true }
 serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-canopus-abi = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true }
-canopus-runtime = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true }
-canopus-target-private = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true, default-features = false }
-canopus-target-generated = { git = "https://github.com/AstralSightStudios/Canopus.git", rev = "b12b70d35b74f7bfabb447517aa77afbc4dd2746", optional = true, default-features = false }
+canopus-abi = { path = "../../../canopus/crates/canopus-abi", optional = true }
+canopus-runtime = { path = "../../../canopus/crates/canopus-runtime", optional = true }
+canopus-target-private = { path = "../../../canopus/crates/canopus-target-private", optional = true, default-features = false }
+canopus-target-generated = { path = "../../../canopus/crates/canopus-target-generated", optional = true, default-features = false }
