@@ -932,7 +932,7 @@ unsafe fn arc_clock(parent: Obj, viewport: Viewport) -> Option<Obj> {
                 y,
                 22,
                 30,
-                Color::PrimaryText.resolve(),
+                0xFFFFFF,
                 Font::Small24,
             );
             if glyph.is_null() {

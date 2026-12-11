@@ -1,15 +1,17 @@
-use aeris_ui::device::{anim, font, round_button};
+use aeris_ui::device::{anim, font, progress_ring::Ring, round_button};
 
 use super::{
     assets, lv, lvx_image_set_scale, lvx_label_set_long_mode, lvx_object_align,
-    lvx_object_clear_flag, lvx_object_move_to_index, mount_surface, set_label, Callback, Color,
-    DetailLabels, Font, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect, ScreenActions, Slider,
-    Viewport, DELETE_ICON, HEADER_HEIGHT, HEADER_WIDTH, INFO_ICON, NO_CODE, ROW_GAP, TEXT_ALIGN,
+    lvx_object_clear_flag, lvx_object_delete, lvx_object_move_to_index, mount_detail_ring,
+    mount_surface, set_label,
+    Callback, Color, DetailLabels, Font, HeaderBar, HeaderOptions, HeaderStyle, Obj, Rect,
+    ScreenActions, Slider, Viewport, DELETE_ICON, DETAIL_RING_SIZE, HEADER_HEIGHT, HEADER_WIDTH,
+    INFO_ICON, NO_CODE, ROW_GAP, TEXT_ALIGN,
 };
 
 const EDGE_MARGIN: i32 = 4;
 const ACTION_ICON_SIZE: i32 = 40;
-const CODE_CIRCLE_SIZE: i32 = 168;
+const CODE_RING_SIZE: i32 = DETAIL_RING_SIZE / 2;
 const IMAGE_RECOLOR: u32 = 69;
 const IMAGE_RECOLOR_OPA: u32 = 70;
 
@@ -51,47 +53,50 @@ pub(super) fn mount_detail(
     root: Obj,
     viewport: Viewport,
     actions: ScreenActions,
-) -> Option<(Obj, DetailLabels)> {
+) -> Option<(Obj, DetailLabels, Ring)> {
     let parent = mount_surface(root, viewport)?;
     lv::style(parent, lv::BG_OPA, 0);
     let top = mount_header(parent, viewport, "详情")?;
     let bounds = viewport.bounds();
-    let circle_x = bounds.center_x() - CODE_CIRCLE_SIZE / 2;
-    let circle_y = bounds.center_y() - CODE_CIRCLE_SIZE / 2 + 12;
+    let ring_x = bounds.center_x() - CODE_RING_SIZE / 2;
+    let ring_y = top + 78;
     let safe = viewport.content();
-    let area = safe.horizontal_inset(8)?;
     let brand = label(
         parent,
-        Rect::new(area.x, top + 16, area.w, 34),
+        Rect::new(safe.x, top + 6, safe.w, 32),
         "",
-        Color::PrimaryText,
+        Color::Accent,
         Font::Medium24,
         24,
         2,
     )?;
     let account = label(
         parent,
-        Rect::new(safe.x, top + 50, safe.w, 34),
+        Rect::new(safe.x, top + 38, safe.w, 28),
         "",
         Color::SecondaryText,
         Font::Small24,
         22,
         2,
     )?;
-    let circle = unsafe {
-        font::clip(
-            parent,
-            CODE_CIRCLE_SIZE,
-            CODE_CIRCLE_SIZE,
-            (CODE_CIRCLE_SIZE / 2) as u32,
-        )
-    }?;
-    unsafe { lvx_object_align(circle, 1, circle_x, circle_y) };
-    lv::style(circle, super::BG_COLOR, super::ROW_BACKGROUND);
-    lv::style(circle, lv::BG_OPA, 225);
+    let ring_layer = unsafe { font::clip(parent, DETAIL_RING_SIZE, DETAIL_RING_SIZE, 0) }?;
+    unsafe {
+        lvx_object_align(ring_layer, 1, ring_x, ring_y);
+        lvx_object_clear_flag(ring_layer, lv::CLICKABLE | lv::SCROLLABLE);
+    }
+    lv::style(ring_layer, lv::TRANSFORM_PIVOT_X, 0);
+    lv::style(ring_layer, lv::TRANSFORM_PIVOT_Y, 0);
+    lv::style(ring_layer, lv::TRANSFORM_SCALE_X, 128);
+    lv::style(ring_layer, lv::TRANSFORM_SCALE_Y, 128);
+    let ring = mount_detail_ring(ring_layer, 0, 0)?;
     let code = label(
-        circle,
-        Rect::new(6, (CODE_CIRCLE_SIZE - 42) / 2, CODE_CIRCLE_SIZE - 12, 42),
+        parent,
+        Rect::new(
+            ring_x + 8,
+            ring_y + (CODE_RING_SIZE - 40) / 2,
+            CODE_RING_SIZE - 16,
+            40,
+        ),
         NO_CODE,
         Color::PrimaryText,
         Font::Demibold32,
@@ -107,7 +112,7 @@ pub(super) fn mount_detail(
     )?;
     let message = label(
         parent,
-        Rect::new(safe.x, circle_y + CODE_CIRCLE_SIZE + 12, safe.w, 34),
+        Rect::new(safe.x, ring_y + CODE_RING_SIZE + 8, safe.w, 34),
         "",
         Color::Error,
         Font::Small24,
@@ -122,6 +127,7 @@ pub(super) fn mount_detail(
             code,
             message,
         },
+        ring,
     ))
 }
 
@@ -249,6 +255,7 @@ fn mount_footer_action(
             (bounds.h - ACTION_ICON_SIZE) / 2,
         );
         if skin.is_null() || glyph.is_null() {
+            lvx_object_delete(button);
             return None;
         }
         for child in [skin, glyph] {

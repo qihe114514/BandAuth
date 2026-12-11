@@ -1,12 +1,13 @@
 [theme]
 button_style = "glass"
+accent_button_tone = "default"
 
 [theme.colors]
 background = "#000000"
-primary_text = "#FFF4D7"
+primary_text = "#FFFFFF"
 secondary_text = "#C9B8B5"
 accent = "#FA709A"
-ring = "#FEE140"
+ring = "#FA709A"
 
 [devbox]
 title = "BandAuth"

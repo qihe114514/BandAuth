@@ -26,6 +26,8 @@ use crate::{
 
 const TICK_MS: u32 = 250;
 const APP_NAME: &core::ffi::CStr = c"BandAuth";
+const LAUNCHER_ICON: &str = "launcher-icon-v2.bin";
+const LAUNCHER_ICON_PATH: &core::ffi::CStr = c"/data/canopus/m.bandtotp/launcher-icon-v2.bin";
 
 struct Clock {
     last: Option<u32>,
@@ -488,19 +490,17 @@ extern "C" fn publish(ctx: *const ContextV1, stage: u32) -> i32 {
                 (*page).on_ui_destroy = destroy as *const () as Obj;
             }
             let pages = [page.cast::<c_void>()];
-            let mut icon_path = [0; 96];
-            let icon = match fs::resolve_data_path(
-                ctx.cast(),
-                "bandtotp-mark-large.bin",
-                &mut icon_path[..95],
-            ) {
-                Ok(_) => icon_path.as_ptr().cast(),
-                Err(_) => null(),
-            };
+            let icon = include_bytes!("../assets/bandtotp-mark-large.bin");
+            if let Err(error) = fs::write_all(ctx.cast(), LAUNCHER_ICON, icon) {
+                return error;
+            }
+            if !fs::stat(ctx.cast(), LAUNCHER_ICON).is_ok_and(|stat| stat.size == icon.len() as _) {
+                return -5;
+            }
             let entry = AppEntryV1 {
                 struct_size: size_of::<AppEntryV1>() as u32,
                 label: APP_NAME.as_ptr(),
-                icon,
+                icon: LAUNCHER_ICON_PATH.as_ptr(),
                 pages: pages.as_ptr(),
                 page_count: pages.len() as u32,
             };

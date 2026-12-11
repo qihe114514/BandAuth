@@ -326,6 +326,13 @@ static BRANDS: &[Entry] = &[
         ["qq.com"]
     ),
     brand!("quora", "QU", 0xFF8C83, ["Quora"], ["quora.com"]),
+    brand!(
+        "rainyun",
+        "RY",
+        0xFFD34E,
+        ["雨云", "Rain Yun", "Rainyun"],
+        ["rainyun.com"]
+    ),
     brand!("reddit", "RE", 0xFF905D, ["Reddit"], ["reddit.com"]),
     brand!(
         "rocketchat",
@@ -646,6 +653,8 @@ mod tests {
         );
         assert_eq!(lookup("哔哩哔哩").mark, "BI");
         assert_eq!(lookup("wechat.com").mark, "WX");
+        assert_eq!(lookup("雨云").logo_path, Some(b"rainyun.bin\0".as_slice()));
+        assert_eq!(lookup("www.rainyun.com"), lookup("雨云"));
     }
 
     #[test]
@@ -693,6 +702,9 @@ mod tests {
                 assert_eq!(bitmap.len(), 12 + 52 * 52 * 4);
                 let (pixels, _) = bitmap[12..].as_chunks::<4>();
                 assert!(pixels.iter().any(|pixel| pixel[3] == 255));
+                if path == b"rainyun.bin\0" {
+                    assert!(pixels.iter().any(|pixel| pixel[3] == 0));
+                }
                 assert!(pixels.iter().all(|pixel| pixel[..3] == [255; 3]));
                 count += 1;
             }
