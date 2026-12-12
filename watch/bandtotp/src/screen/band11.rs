@@ -205,7 +205,7 @@ fn mount_header(parent: Obj, viewport: Viewport, title: &str) -> Option<i32> {
     let header = unsafe { HeaderBar::new_for_viewport(parent, viewport, title, None, options) }?;
     let shade = unsafe { lv::image(header.root(), assets::HEADER_BACKGROUND, 0, 0) };
     if shade.is_null() {
-        return None;
+        return Some(header.height());
     }
     lv::style(shade, IMAGE_RECOLOR, Color::Background.resolve());
     lv::style(shade, IMAGE_RECOLOR_OPA, 255);

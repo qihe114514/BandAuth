@@ -1,4 +1,4 @@
-use aeris_ui::device::{self, assets, lv::Obj};
+use aeris_ui::device::{self, assets, lv, lv::Obj, page};
 use bandtotp_core::{
     sync::{SyncReceiver, TRANSACTION_TIMEOUT_MS},
     MAX_UNIX_MS, MIN_UNIX_MS,
@@ -300,12 +300,15 @@ extern "C" fn create(page: *mut firmware_page_descriptor, parent: Obj, _data: Ob
     }
     with_state(|state| {
         let Some(time) = time(state.context) else {
-            return -38;
+            return show_startup_error(parent, "时间服务不可用\0".as_bytes());
         };
-        if !state.registered || state.screen.is_some() || !assets::ensure() {
-            return -5;
+        if !state.registered || state.screen.is_some() {
+            return -16;
         }
-        assets::ensure_fonts();
+        if !assets::ensure() {
+            return show_startup_error(parent, "界面资源初始化失败\0".as_bytes());
+        }
+        // BandAuth uses firmware labels. Aeris also falls back to one for the clock.
         let Some(screen) = Screen::mount(
             parent,
             ScreenActions {
@@ -318,12 +321,12 @@ extern "C" fn create(page: *mut firmware_page_descriptor, parent: Obj, _data: Ob
                 on_cancel_delete: cancel_delete,
             },
         ) else {
-            return -5;
+            return show_startup_error(parent, "界面创建失败\0".as_bytes());
         };
         let result = unsafe { (time.timer_start)(state.context, state.timer) };
         if result != 0 {
             screen.remove();
-            return result;
+            return show_startup_error(parent, "验证码定时器启动失败\0".as_bytes());
         }
         state.page = page;
         state.screen = Some(screen);
@@ -332,6 +335,31 @@ extern "C" fn create(page: *mut firmware_page_descriptor, parent: Obj, _data: Ob
         0
     })
     .unwrap_or(-16)
+}
+
+fn show_startup_error(parent: Obj, message: &[u8]) -> i32 {
+    let viewport = device::display_profile().viewport;
+    let root = unsafe { page::screen_in(parent, viewport) };
+    if root.is_null() {
+        return -5;
+    }
+    let safe = viewport.content();
+    let label = unsafe {
+        lv::label(
+            root,
+            message,
+            safe.x + 8,
+            safe.center_y() - 16,
+            safe.w - 16,
+            64,
+            0xFFFFFF,
+            lv::Font::Medium24,
+        )
+    };
+    if label.is_null() {
+        return -5;
+    }
+    0
 }
 
 extern "C" fn resume(page: *mut firmware_page_descriptor) -> i32 {

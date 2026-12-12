@@ -28,18 +28,29 @@ pub fn clock_bytes() -> [u8; 6] {
         return *b"--:--\0";
     }
     // 使用固件日历的时区转换和原生时间结构。
-    let mut local = [0; 11];
+    let seconds = time.tv_sec;
+    let mut local = [-1; 11];
     #[cfg(feature = "redmi-watch-6")]
-    let valid = unsafe { crate::redmi_watch_6::localtime(time.tv_sec, &mut local) };
-    #[cfg(not(feature = "redmi-watch-6"))]
+    let valid = unsafe { crate::redmi_watch_6::localtime(seconds, &mut local) };
+    #[cfg(all(feature = "band-10-pro", not(feature = "redmi-watch-6")))]
     let valid = {
-        type LocalTime = unsafe extern "C" fn(i64, *mut [i32; 11]) -> *mut [i32; 11];
-        #[cfg(feature = "band-10-pro")]
-        let address = generated_symbols::CALENDAR_LOCALTIME_CALLABLE;
-        #[cfg(all(feature = "band-11", not(feature = "band-10-pro")))]
-        let address = canopus_target_generated::CANOPUS_FW_CALENDAR_LOCALTIME_CALLABLE;
-        let local_time: LocalTime = unsafe { core::mem::transmute(address) };
-        unsafe { !local_time(time.tv_sec, &mut local).is_null() }
+        // 3.101.043 的日历包装函数接收按值传递的 64 位时间戳。
+        let local_time: unsafe extern "C" fn(i64, *mut [i32; 11]) =
+            unsafe { core::mem::transmute(generated_symbols::CALENDAR_LOCALTIME_CALLABLE) };
+        unsafe { local_time(seconds, &mut local) };
+        true
+    };
+    #[cfg(all(
+        feature = "band-11",
+        not(any(feature = "band-10-pro", feature = "redmi-watch-6"))
+    ))]
+    let valid = {
+        // 4.100.179 的入口直接读取时间戳地址，第二个参数是输出缓冲区。
+        let local_time: unsafe extern "C" fn(*const i64, *mut [i32; 11]) -> *mut [i32; 11] =
+            unsafe {
+                core::mem::transmute(canopus_target_generated::CANOPUS_FW_CALENDAR_LOCALTIME_CALLABLE)
+            };
+        unsafe { !local_time(&seconds, &mut local).is_null() }
     };
     if !valid {
         return *b"--:--\0";
