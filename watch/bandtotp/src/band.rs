@@ -131,8 +131,6 @@ extern "C" fn prepare(ctx: *const ContextV1) -> i32 {
     if time(ctx).is_none() || !unsafe { services_has(ctx, SVC_FS, 1) } {
         return -38;
     }
-    unsafe { device::set_context(ctx.cast()) };
-    screen::apply_theme();
     0
 }
 
@@ -186,6 +184,9 @@ extern "C" fn activate(ctx: *const ContextV1) -> i32 {
                 return error;
             }
         }
+        // The Supervisor can activate a module without calling prepare.
+        unsafe { device::set_context(context) };
+        screen::apply_theme();
         0
     })
     .unwrap_or(-16)
@@ -212,6 +213,7 @@ pub extern "C" fn canopus_mod_stop(ctx: *const ContextV1) -> i32 {
         state.visible = false;
         state.page = null_mut();
         state.screen = None;
+        unsafe { device::set_context(null()) };
         state.receiver.reset_session();
         [
             core::mem::replace(&mut state.timer, -1),
