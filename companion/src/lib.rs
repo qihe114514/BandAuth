@@ -45,6 +45,7 @@ struct Target {
 struct Snapshot {
     id: u64,
     labels: Vec<String>,
+    band_only_icons: std::collections::BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -62,6 +63,8 @@ struct AppState {
     message: String,
     read_notice: String,
     clear_draft_on_success: bool,
+    icon_device: String,
+    custom_icons: icons::CustomIcons,
     error: bool,
     busy: bool,
     pending: Option<Pending>,
@@ -69,6 +72,14 @@ struct AppState {
 }
 
 impl AppState {
+    fn read_band(&mut self, addr: String, tx: u32) -> Pending {
+        if self.icon_device != addr {
+            self.custom_icons.clear();
+            self.icon_device.clone_from(&addr);
+        }
+        Pending::read(addr, tx).with_icons(self.custom_icons.clone())
+    }
+
     fn clear_list(&mut self) {
         self.snapshot = None;
         self.selecting = false;
@@ -83,6 +94,16 @@ impl AppState {
 }
 
 struct Plugin;
+
+#[test]
+fn custom_icons_stay_on_the_selected_band() {
+    let mut state = AppState::default();
+    state.read_band("first".into(), 1);
+    state.custom_icons.insert("Example".into(), vec![1].into());
+    assert_eq!(state.read_band("first".into(), 2).custom_icons.len(), 1);
+    assert!(state.read_band("second".into(), 3).custom_icons.is_empty());
+    assert!(state.custom_icons.is_empty());
+}
 
 impl lifecycle::Guest for Plugin {
     async fn on_load() {}
@@ -360,7 +381,7 @@ async fn read_device(chosen: bool) -> Result<Option<Pending>, String> {
     state.choices.clear();
     let addr = target.addr.clone();
     state.target = Some(target);
-    Ok(Some(Pending::read(addr, next_tx())))
+    Ok(Some(state.read_band(addr, next_tx())))
 }
 
 fn current_band() -> Result<(Target, Snapshot), String> {
@@ -418,13 +439,95 @@ async fn append_entries(from_file: bool) -> Result<Option<Pending>, String> {
         }
         state.draft.as_bytes().to_vec()
     };
-    let entries = formats::auto_import(&bytes)?;
+    let imported = formats::auto_import(&bytes)?;
+    let custom_icons = if imported.is_otpauth {
+        choose_import_icons(&imported.entries, &list).await
+    } else {
+        icons::CustomIcons::new()
+    };
     unix_time_ms()?;
     require_connection(&target.addr).await?;
-    let pending = Pending::append(target.addr, next_tx(), list.id, &entries)
-        .map_err(|_| "无法编码导入数据。".to_owned())?;
+    let pending = Pending::append(target.addr, next_tx(), list.id, &imported.entries)
+        .map_err(|_| "无法编码导入数据。".to_owned())?
+        .with_icons(custom_icons);
     lock_state().clear_draft_on_success = !from_file;
     Ok(Some(pending))
+}
+
+async fn choose_import_icons(entries: &[bandtotp_core::Entry], list: &Snapshot) -> icons::CustomIcons {
+    let existing = lock_state().custom_icons.clone();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut custom = icons::CustomIcons::new();
+    for entry in entries {
+        let issuer = entry.issuer.as_str();
+        if !seen.insert(issuer) || list.band_only_icons.contains(issuer)
+            || icons::resolve(&existing, issuer).is_some()
+        {
+            continue;
+        }
+        if let Some(png) = icons::load_cached(icons::CACHE.as_ref(), &lock_state().icon_device, issuer) {
+            custom.insert(issuer.to_owned(), png);
+            continue;
+        }
+        let name = if issuer.is_empty() { "未命名服务" } else { issuer };
+        let mut content = format!("「{name}」没有匹配的图标。可以选择 PNG 图片，或跳过。");
+        loop {
+            let result = dialog::show_dialog(
+                dialog::DialogType::Alert,
+                dialog::DialogStyle::System,
+                dialog::DialogInfo {
+                    title: "导入自定义图标".to_owned(),
+                    content,
+                    buttons: vec![
+                        dialog::DialogButton {
+                            id: "skip-all".to_owned(),
+                            primary: false,
+                            content: "跳过其余图标".to_owned(),
+                        },
+                        dialog::DialogButton {
+                            id: "skip".to_owned(),
+                            primary: false,
+                            content: "跳过此图标".to_owned(),
+                        },
+                        dialog::DialogButton {
+                            id: "choose".to_owned(),
+                            primary: true,
+                            content: "选择 PNG".to_owned(),
+                        },
+                    ],
+                },
+            )
+            .await;
+            match result.clicked_btn_id.as_str() {
+                "choose" => {}
+                "skip" => break,
+                _ => return custom,
+            }
+            let file = dialog::pick_file(
+                dialog::PickConfig { read: true, copy_to: None },
+                dialog::FilterConfig {
+                    multiple: false,
+                    extensions: vec!["png".to_owned()],
+                    default_directory: String::new(),
+                    default_file_name: String::new(),
+                },
+            )
+            .await;
+            let error = match file {
+                Ok(file) if file.name.is_empty() => "已取消选择。",
+                Ok(file) => match icons::import_png(&file.data) {
+                    Ok(png) => {
+                        custom.insert(issuer.to_owned(), png);
+                        break;
+                    }
+                    Err(error) => error,
+                },
+                Err(_) => "未能读取所选图标。",
+            };
+            content = format!("「{name}」：{error} 可以重新选择，或跳过。");
+        }
+    }
+    custom
 }
 
 async fn delete_entries() -> Result<Option<Pending>, String> {
@@ -565,10 +668,17 @@ async fn finish_sync(tx: u32, result: Result<(), String>) -> Option<u32> {
         match (pending.operation, result) {
             (Operation::Read, Ok(())) => {
                 let (icons, warning) = pending.icon_notice();
-                state.set_status(notice + &icons, warning);
+                state.custom_icons = pending.custom_icons;
+                state.custom_icons.retain(|issuer, _| pending.labels.contains(issuer));
+                let mut message = notice + &icons;
+                if !pending.band_only_icons.is_empty() {
+                    message.push_str("部分图标仅保存在手环上，插件无法预览。");
+                }
+                state.set_status(message, warning);
                 state.snapshot = Some(Snapshot {
                     id: pending.snapshot,
                     labels: pending.labels,
+                    band_only_icons: pending.band_only_icons,
                 });
             }
             (Operation::Read, Err(error)) => {
@@ -586,24 +696,35 @@ async fn finish_sync(tx: u32, result: Result<(), String>) -> Option<u32> {
                 state.clear_list();
                 state.read_notice = match operation {
                     Operation::Append(count) => {
+                        let mut cache_failed = false;
+                        for (issuer, png) in pending.custom_icons {
+                            if icons::save_cached(icons::CACHE.as_ref(), &pending.addr, &issuer, &png).is_err() {
+                                cache_failed = true;
+                            }
+                            state.custom_icons.insert(issuer, png);
+                        }
                         if clear_draft {
                             state.draft.clear();
                             state.draft_epoch = state.draft_epoch.wrapping_add(1);
                         }
                         let skipped = pending.duplicates;
                         let added = count - skipped;
-                        if skipped == 0 {
+                        let mut message = if skipped == 0 {
                             format!("已添加 {added} 项。")
                         } else {
                             format!("已添加 {added} 项，已跳过 {skipped} 项重复验证码。")
+                        };
+                        if cache_failed {
+                            message.push_str("自定义图标未能写入本地缓存。");
                         }
+                        message
                     }
                     Operation::Delete(count) => format!("已删除 {count} 项。"),
                     Operation::Reorder => "已保存手环上的排序。".to_owned(),
                     Operation::Read => unreachable!(),
                 };
                 let read_tx = next_tx();
-                state.pending = Some(Pending::read(pending.addr, read_tx));
+                state.pending = Some(state.read_band(pending.addr, read_tx));
                 return Some(read_tx);
             }
             (_, Err(error)) => {

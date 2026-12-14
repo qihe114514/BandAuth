@@ -1,4 +1,4 @@
-use crate::{AppState, Snapshot, Target, about, all_entries, order_changed, ui};
+use crate::{AppState, Snapshot, Target, about, all_entries, icons, order_changed, ui};
 use bandtotp_core::MAX_ENTRIES;
 use ui::{Element, ElementType as Kind};
 
@@ -20,6 +20,7 @@ pub struct View {
     order: Option<Vec<u8>>,
     draft: String,
     draft_epoch: u32,
+    custom_icons: icons::CustomIcons,
     message: String,
     error: bool,
     busy: bool,
@@ -37,6 +38,7 @@ impl From<&AppState> for View {
             order: state.order.clone(),
             draft: state.draft.clone(),
             draft_epoch: state.draft_epoch,
+            custom_icons: state.custom_icons.clone(),
             message: state.message.clone(),
             error: state.error,
             busy: state.busy,
@@ -248,11 +250,10 @@ fn service_list(view: &View) -> Element {
 }
 
 fn service_card(view: &View, snapshot: u64, index: usize, issuer: &str) -> Element {
-    let issuer = issuer.trim();
-    let name = if issuer.is_empty() {
+    let name = if issuer.trim().is_empty() {
         "未命名服务"
     } else {
-        issuer
+        issuer.trim()
     };
     let selected = view.selection & (1 << index) != 0;
     let id = format!("entry-{snapshot}-{index}");
@@ -279,7 +280,7 @@ fn service_card(view: &View, snapshot: u64, index: usize, issuer: &str) -> Eleme
         .radius(7)
         .border(1, if selected { "#30936e" } else { LINE })
         .bg(if selected { SELECTED } else { SURFACE })
-        .child(brand_icon(issuer))
+        .child(brand_icon(&view.custom_icons, issuer))
         .child(
             text(name)
                 .prop("weight", "medium")
@@ -305,11 +306,12 @@ fn service_card(view: &View, snapshot: u64, index: usize, issuer: &str) -> Eleme
     card
 }
 
-fn brand_icon(issuer: &str) -> Element {
-    let service = crate::icons::brand::lookup(issuer);
-    let glyph = match crate::icons::icon(issuer) {
-        Some(icon) => image(&crate::icons::data_url(icon), SERVICE_ICON_SIZE),
+fn brand_icon(custom: &icons::CustomIcons, issuer: &str) -> Element {
+    let service = icons::brand::lookup(issuer);
+    let glyph = match icons::resolve(custom, issuer) {
+        Some(icon) => image(&icons::data_url(icon), SERVICE_ICON_SIZE),
         None => {
+            let issuer = issuer.trim();
             let name = if issuer.is_empty() {
                 service.mark
             } else {

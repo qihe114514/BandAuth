@@ -64,6 +64,8 @@ pub struct Pending {
     count: u8,
     pub labels: Vec<String>,
     pub duplicates: u8,
+    pub custom_icons: crate::icons::CustomIcons,
+    pub band_only_icons: std::collections::BTreeSet<String>,
     frame: Option<wire::Frame>,
     entries: VecDeque<wire::Frame>,
     icon_pixels: Vec<u8>,
@@ -114,6 +116,11 @@ impl Pending {
         )
     }
 
+    pub fn with_icons(mut self, custom_icons: crate::icons::CustomIcons) -> Self {
+        self.custom_icons = custom_icons;
+        self
+    }
+
     pub fn delete(addr: String, tx: u32, snapshot: u64, mask: u32) -> Self {
         Self::new(
             addr,
@@ -144,6 +151,8 @@ impl Pending {
             count: 0,
             labels: Vec::new(),
             duplicates: 0,
+            custom_icons: Default::default(),
+            band_only_icons: Default::default(),
             frame: Some(frame),
             entries: VecDeque::new(),
             icon_pixels: Vec::new(),
@@ -404,9 +413,10 @@ impl Pending {
             if self.labels[..usize::from(index)].contains(issuer) {
                 continue;
             }
-            if crate::icons::icon(issuer).is_none() {
-                self.unmatched += 1;
-                continue;
+            if crate::icons::resolve(&self.custom_icons, issuer).is_none()
+                && let Some(png) = crate::icons::load_cached(crate::icons::CACHE.as_ref(), &self.addr, issuer)
+            {
+                self.custom_icons.insert(issuer.clone(), png);
             }
             return self.send_icon(index, 0, icons::request(self.tx, index, 0, &[]));
         }
@@ -417,6 +427,18 @@ impl Pending {
         let Step::Icon { index, part } = self.step else {
             unreachable!()
         };
+        let issuer = &self.labels[usize::from(index)];
+        if part == 0 && crate::icons::resolve(&self.custom_icons, issuer).is_none() {
+            match status {
+                icons::PRESENT => {
+                    self.band_only_icons.insert(issuer.clone());
+                    self.cached += 1;
+                }
+                icons::MISSING => self.unmatched += 1,
+                _ => self.icon_error = Some(format!("第 {} 项图标查询失败", index + 1)),
+            }
+            return self.probe_icon(index + 1);
+        }
         if status != icons::MISSING || part == icons::LAST {
             match (status, part) {
                 (icons::PRESENT, 0) => self.cached += 1,
@@ -426,8 +448,8 @@ impl Pending {
             return self.probe_icon(index + 1);
         }
         if part == 0 {
-            let icon =
-                crate::icons::icon(&self.labels[usize::from(index)]).and_then(crate::icons::pixels);
+            let icon = crate::icons::resolve(&self.custom_icons, &self.labels[usize::from(index)])
+                .and_then(crate::icons::pixels);
             let Some(pixels) = icon else {
                 self.icon_error = Some(format!("第 {} 项图标解码失败，未发送", index + 1));
                 return self.probe_icon(index + 1);
@@ -475,10 +497,60 @@ mod tests {
     }
 
     #[test]
+    fn existing_band_icon_without_local_copy_is_remembered() {
+        let mut pending = Pending::read("band".into(), 43);
+        pending.labels = vec!["CustomExample".into(), "CustomExample".into()];
+        pending.count = 2;
+        assert_eq!(pending.probe_icon(0), Next::Send);
+        assert_eq!(pending.advance_icon(icons::PRESENT), Next::Finish(Ok(())));
+        assert!(pending.band_only_icons.contains("CustomExample"));
+        assert_eq!(pending.cached, 1);
+        assert_eq!(pending.unmatched, 0);
+    }
+
+    #[test]
     fn reading_uploads_only_missing_icons_and_keeps_the_read_on_timeout() {
-        let issuer = heapless::String::try_from("Binance.com").unwrap();
+        let mut input = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut input, 2, 1);
+            encoder.set_color(png::ColorType::Rgb);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
+            writer.finish().unwrap();
+        }
+        let custom_issuer = "BandAuth Test Service";
+        assert!(crate::icons::icon(custom_issuer).is_none());
+        let custom = crate::icons::import_png(&input).unwrap();
+        let custom_pixels = crate::icons::pixels(&custom).unwrap();
+        let start = 13 * icons::SIDE * 4;
+        assert_eq!(&custom_pixels[..start], vec![0; start]);
+        assert_eq!(&custom_pixels[start..start + 4], &[0, 0, 255, 255]);
+        assert_eq!(
+            &custom_pixels[start + 26 * 4..start + 27 * 4],
+            &[255, 0, 0, 255]
+        );
+        assert!(crate::icons::import_png(b"invalid image").is_err());
+        let custom_icons = [(custom_issuer.to_owned(), custom)].into_iter().collect();
+        for issuer in ["Binance.com", custom_issuer] {
+            assert_icon_sync(issuer, &custom_icons);
+        }
+
+        let mut pending = Pending::read("band".to_owned(), 42);
+        pending.labels.push("Binance.com".to_owned());
+        pending.count = 1;
+        pending.probe_icon(0);
+        for expected in [Next::Send, Next::Finish(Ok(()))] {
+            pending.start_send(clock_time).unwrap().unwrap();
+            pending.sent(false, || 7);
+            assert_eq!(pending.timed_out(7), Some(expected));
+        }
+        assert_eq!(pending.labels, ["Binance.com"]);
+    }
+
+    fn assert_icon_sync(name: &str, custom_icons: &crate::icons::CustomIcons) {
+        let issuer = heapless::String::try_from(name).unwrap();
         for cached in [false, true] {
-            let mut pending = Pending::read("band".to_owned(), 41);
+            let mut pending = Pending::read("band".to_owned(), 41).with_icons(custom_icons.clone());
             let snapshot = 41;
             let accept = |pending: &mut Pending, reply: wire::Frame| {
                 let sent = pending.start_send(clock_time).unwrap().unwrap();
@@ -521,19 +593,9 @@ mod tests {
             }
             assert_eq!(
                 received,
-                crate::icons::pixels(crate::icons::icon("Binance.com").unwrap()).unwrap()
+                crate::icons::pixels(crate::icons::resolve(custom_icons, name).unwrap()).unwrap()
             );
         }
-        let mut pending = Pending::read("band".to_owned(), 42);
-        pending.labels.push("Binance.com".to_owned());
-        pending.count = 1;
-        pending.probe_icon(0);
-        for expected in [Next::Send, Next::Finish(Ok(()))] {
-            pending.start_send(clock_time).unwrap().unwrap();
-            pending.sent(false, || 7);
-            assert_eq!(pending.timed_out(7), Some(expected));
-        }
-        assert_eq!(pending.labels, ["Binance.com"]);
     }
 
     #[test]
@@ -598,6 +660,7 @@ mod tests {
             b"otpauth://totp/Test:alice?secret=JBSWY3DPEHPK3PXP&issuer=Test",
         )
         .unwrap()
+        .entries
         .remove(0);
         let mut pending =
             Pending::replacement("band".to_string(), 7, std::slice::from_ref(&entry)).unwrap();
@@ -658,8 +721,13 @@ mod tests {
         loop {
             *monotonic += 1;
             let frame = pending.start_send(clock_time).unwrap().unwrap();
-            let response = receiver.receive(&frame, *monotonic, &mut persist).unwrap();
-            assert_eq!(pending.acknowledge("band", reply(response)), None);
+            let response = if let Some((tx, index, part, _)) = icons::read_request(&frame) {
+                assert_eq!(part, 0);
+                icons::reply(tx, index, part, icons::MISSING)
+            } else {
+                receiver.receive(&frame, *monotonic, &mut persist).unwrap()
+            };
+            assert_eq!(pending.receive("band", &response), None);
             match pending.sent(false, || panic!("unexpected timer")) {
                 Next::Send => {}
                 Next::Finish(result) => return result,
@@ -676,7 +744,7 @@ mod tests {
         let text = format!(
             "otpauth://totp/Before%3Ademo?secret={encoded}\notpauth://totp/Two%3Ademo?secret={other}\notpauth://totp/Three%3Ademo?secret={third}"
         );
-        let entries = crate::formats::auto_import(text.as_bytes()).unwrap();
+        let entries = crate::formats::auto_import(text.as_bytes()).unwrap().entries;
         let mut receiver = SyncReceiver::new();
         assert!(receiver.load(|vault| vault.push(entries[0].clone()).is_ok()));
         let mut now = 0;
