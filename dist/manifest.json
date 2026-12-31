@@ -1,17 +1,25 @@
 {
   "name": "BandAuth 管理器",
   "icon": "icon.png",
-  "version": "1.0.0",
-  "description": "管理 BandAuth 手环验证码与本地密钥",
+  "version": "1.1.0",
+  "description": "导入 TOTP，管理手环上的验证码和服务图标",
   "author": "其核",
-  "website": "https://abox.run/docs/canopus-dev",
+  "website": "https://github.com/qihe114514/BandAuth",
   "entry": "bandauth_manager.wasm",
-  "wasi_version": 3,
-  "api_level": 4,
+  "runtime": "component",
+  "web_entry": "web/index.html",
+  "wasi_version": 2,
+  "api_level": 5,
   "permissions": [
     "device",
     "canopusconnect.send",
     "canopusconnect.listen"
   ],
-  "additional_files": ["Lucide-ISC.md", "ATTRIBUTION.md", "STRATUM-GPL-3.0.txt"]
+  "additional_files": [
+    "Lucide-ISC.md",
+    "ATTRIBUTION.md",
+    "STRATUM-GPL-3.0.txt",
+    "AstroBox-SDK-LICENSE.txt",
+    "web/index.html"
+  ]
 }
