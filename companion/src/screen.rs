@@ -115,7 +115,7 @@ pub fn request(method: &str, payload: &str) -> Result<String, String> {
             .iter()
             .skip(offset as usize)
             .take(12)
-            .map(|label| icons::icon(label.trim()).map(icons::data_url))
+            .map(|label| icons::resolve(&state.custom_icons, label.trim()).map(icons::data_url))
             .collect();
         return Ok(json!(urls).to_string());
     }

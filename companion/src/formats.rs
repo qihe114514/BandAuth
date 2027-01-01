@@ -7,7 +7,7 @@ use keyroost_import::{BulkError, ImportEntry, ImportFile, OtpKind, Unusable};
 
 pub const MAX_IMPORT_BYTES: usize = 512 * 1024;
 
-pub fn auto_import(bytes: &[u8]) -> Result<Vec<Entry>, String> {
+pub fn auto_import(bytes: &[u8]) -> Result<ImportedEntries, String> {
     let imported = import(bytes).map_err(|error| error.to_string())?;
     if let Some((index, count)) = imported.migration_batch {
         return Err(format!(
@@ -15,7 +15,7 @@ pub fn auto_import(bytes: &[u8]) -> Result<Vec<Entry>, String> {
             index + 1
         ));
     }
-    Ok(imported.entries)
+    Ok(imported)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -42,6 +42,7 @@ impl std::error::Error for FormatError {}
 #[derive(Debug)]
 pub struct ImportedEntries {
     pub entries: Vec<Entry>,
+    pub is_otpauth: bool,
     /// `(zero-based batch index, total batch count)` for split Google exports.
     pub migration_batch: Option<(u32, u32)>,
 }
@@ -122,6 +123,7 @@ fn convert_import(file: ImportFile) -> Result<ImportedEntries, FormatError> {
         entries.push(convert_entry(imported, item.index)?);
     }
     Ok(ImportedEntries {
+        is_otpauth: file.format == keyroost_import::Format::OtpauthList,
         entries,
         migration_batch: file.batch,
     })
@@ -470,7 +472,9 @@ mod tests {
              otpauth://totp/Binance.com%3Ademo?secret={secret}\\\n\
              otpauth://totp/%E9%9B%A8%E4%BA%91%3Ademo?secret={secret}\\"
         );
-        let entries = auto_import(text.as_bytes()).unwrap();
+        let imported = auto_import(text.as_bytes()).unwrap();
+        assert!(imported.is_otpauth);
+        let entries = imported.entries;
         assert_eq!(
             entries
                 .iter()
